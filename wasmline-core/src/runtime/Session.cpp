@@ -214,6 +214,23 @@ namespace wasmline {
                 return false;
             }
         }
+
+        wasmtime_extern_t runEntry{};
+        if (wasmtime_instance_export_get(context, &instance, kWasmlineEntryExportName.data(), kWasmlineEntryExportName.size(),
+                                         &runEntry) &&
+            runEntry.kind == WASMTIME_EXTERN_FUNC) {
+            entryFunc_ = runEntry.of.func;
+            hasEntryFunc_ = true;
+            wasm_functype_t* funcType = wasmtime_func_type(context, &entryFunc_);
+            if (funcType) {
+                const wasm_valtype_vec_t* params = wasm_functype_params(funcType);
+                const wasm_valtype_vec_t* results = wasm_functype_results(funcType);
+                entryFuncUnchecked_ = params && results && params->size == 2 && results->size == 0 &&
+                                      wasm_valtype_kind(params->data[0]) == WASM_I32 &&
+                                      wasm_valtype_kind(params->data[1]) == WASM_I32;
+                wasm_functype_delete(funcType);
+            }
+        }
         return true;
     }
 
@@ -266,18 +283,23 @@ namespace wasmline {
         inbound.dataLen = dataLen;
         inbound.responseBuffer.clear();
 
-        wasmtime_extern_t run_entry;
         wasm_trap_t* trap = nullptr;
 
-        if (wasmtime_instance_export_get(context, &instance, kWasmlineEntryExportName.data(), kWasmlineEntryExportName.size(),
-                                         &run_entry) &&
-            run_entry.kind == WASMTIME_EXTERN_FUNC) {
-            wasmtime_val_t args[2];
-            args[0].kind = WASMTIME_I32;
-            args[0].of.i32 = (int32_t)actionLen;
-            args[1].kind = WASMTIME_I32;
-            args[1].of.i32 = (int32_t)dataLen;
-            wasmtime_error_t* error = wasmtime_func_call(context, &run_entry.of.func, args, 2, nullptr, 0, &trap);
+        if (hasEntryFunc_) {
+            wasmtime_error_t* error = nullptr;
+            if (entryFuncUnchecked_) {
+                wasmtime_val_raw_t rawArgs[2];
+                rawArgs[0].i32 = static_cast<int32_t>(actionLen);
+                rawArgs[1].i32 = static_cast<int32_t>(dataLen);
+                error = wasmtime_func_call_unchecked(context, &entryFunc_, rawArgs, 2, &trap);
+            } else {
+                wasmtime_val_t args[2];
+                args[0].kind = WASMTIME_I32;
+                args[0].of.i32 = static_cast<int32_t>(actionLen);
+                args[1].kind = WASMTIME_I32;
+                args[1].of.i32 = static_cast<int32_t>(dataLen);
+                error = wasmtime_func_call(context, &entryFunc_, args, 2, nullptr, 0, &trap);
+            }
 
             if (error || trap) {
                 std::string message = "Wasmline Core invocation failed.";
@@ -310,9 +332,12 @@ namespace wasmline {
         inbound.actionPtr = nullptr;
         inbound.dataPtr = nullptr;
 
+        constexpr size_t kMaxRetainedResponseCapacity = 64 * 1024;
         std::string result = std::move(inbound.responseBuffer);
         inbound.responseBuffer.clear();
-        inbound.responseBuffer.shrink_to_fit();
+        if (inbound.responseBuffer.capacity() > kMaxRetainedResponseCapacity) {
+            inbound.responseBuffer.shrink_to_fit();
+        }
         if (result.empty()) {
             return WasmlineResponseCodec::failure(WasmlineErrorCode::RESPONSE_MISSING, "Wasmline module returned no response.");
         }

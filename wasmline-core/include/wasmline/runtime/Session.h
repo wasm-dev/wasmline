@@ -57,9 +57,12 @@ namespace wasmline {
         wasmtime_linker_t* linker = nullptr;
         wasmtime_instance_t instance;
         wasmtime_memory_t memory;
+        wasmtime_func_t entryFunc_{};
 
         bool isInitialized = false;
         bool hasMemory = false;
+        bool hasEntryFunc_ = false;
+        bool entryFuncUnchecked_ = false;
         std::mutex sessionMutex;
 
         bool configureWasi();
