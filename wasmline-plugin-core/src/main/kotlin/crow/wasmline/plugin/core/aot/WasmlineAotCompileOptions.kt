@@ -31,8 +31,8 @@ data class WasmlineAotCompileOptions(
     val craneliftDebugVerifier: Boolean = false,
 ) {
     init {
-        require(canonicalDescriptor() == FROZEN_DESCRIPTOR) {
-            "AOT compile options must match the frozen Wasmline schema-$schemaVersion profile."
+        require(canonicalDescriptor() in SUPPORTED_FROZEN_DESCRIPTORS) {
+            "AOT compile options must match a frozen Wasmline schema-$schemaVersion profile."
         }
     }
 
@@ -113,5 +113,19 @@ data class WasmlineAotCompileOptions(
                 "function-references=y;exceptions=y;threads=n;simd=n;relaxed-simd=n;concurrency-support=y;" +
                 "max-wasm-stack=524288;memory-guard-size=0;signals-based-traps=n;opt-level=0;" +
                 "cranelift-debug-verifier=n"
+
+        const val FROZEN_SPEED_DESCRIPTOR: String =
+            "wasmline-aot-v2;component-model=y;collector=drc;gc=y;gc-support=y;reference-types=y;" +
+                "function-references=y;exceptions=y;threads=n;simd=n;relaxed-simd=n;concurrency-support=y;" +
+                "max-wasm-stack=524288;memory-guard-size=0;signals-based-traps=n;opt-level=2;" +
+                "cranelift-debug-verifier=n"
+
+        val SUPPORTED_FROZEN_DESCRIPTORS: Set<String> = setOf(FROZEN_DESCRIPTOR, FROZEN_SPEED_DESCRIPTOR)
+
+        /** Returns the frozen speed-optimized (opt-level=2) AOT profile while keeping schema-1 compatible. */
+        fun speedOptimized(): WasmlineAotCompileOptions = WasmlineAotCompileOptions(
+            schemaVersion = 2,
+            optimizationLevel = 2,
+        )
     }
 }
