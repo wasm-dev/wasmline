@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -114,6 +115,18 @@ namespace wasmline {
         std::unordered_map<uint64_t, ResourceEntry> resources_;
         std::unordered_map<uint32_t, wasmtime_component_resource_type_t*> resourceTypes_;
         std::unordered_map<HostRepresentationKey, ComponentResourceReference, HostRepresentationKeyHash> hostRepresentations_;
+        struct CachedComponentExport {
+            wasmtime_component_func_t func{};
+            std::vector<wasmtime_component_valtype_t> parameterTypes;
+            wasmtime_component_valtype_t resultType{};
+            bool hasResult = false;
+            bool valid = false;
+            WasmlineErrorCode errorCode = WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND;
+            const char* errorMessage = nullptr;
+        };
+        std::map<std::string, CachedComponentExport, std::less<>> exportCache_;
+        const CachedComponentExport& findOrCacheExport(std::string_view exportName);
+        void clearExportCache();
         uint64_t nextResourceHandle_ = 1;
         uint32_t nextResourceType_ = 1;
         uint32_t nextResourceGeneration_ = 1;

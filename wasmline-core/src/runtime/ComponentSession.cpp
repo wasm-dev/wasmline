@@ -925,6 +925,7 @@ namespace wasmline {
 
     ComponentSession::~ComponentSession() {
         std::lock_guard<std::mutex> lock(mutex_);
+        clearExportCache();
         clearResources();
         if (linker_) wasmtime_component_linker_delete(linker_);
         linker_ = nullptr;
@@ -1811,6 +1812,67 @@ namespace wasmline {
         return true;
     }
 
+    void ComponentSession::clearExportCache() {
+        for (auto& item : exportCache_) {
+            for (auto& paramType : item.second.parameterTypes) {
+                wasmtime_component_valtype_delete(&paramType);
+            }
+            if (item.second.hasResult) {
+                wasmtime_component_valtype_delete(&item.second.resultType);
+            }
+        }
+        exportCache_.clear();
+    }
+
+    const ComponentSession::CachedComponentExport& ComponentSession::findOrCacheExport(std::string_view exportName) {
+        const auto existing = exportCache_.find(exportName);
+        if (existing != exportCache_.end()) return existing->second;
+
+        CachedComponentExport entry;
+        ExportIndexGuard exportIndices;
+        if (!resolveExportPath(&instance_, context_, nullptr, exportName, &exportIndices)) {
+            entry.errorCode = WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND;
+            entry.errorMessage = "Component export is not available.";
+        } else if (!wasmtime_component_instance_get_func(&instance_, context_, exportIndices.values.back(), &entry.func)) {
+            entry.errorCode = WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND;
+            entry.errorMessage = "Component export is not a function.";
+        } else {
+            wasmtime_component_func_type_t* functionType = wasmtime_component_func_type(&entry.func, context_);
+            if (!functionType) {
+                entry.errorCode = WasmlineErrorCode::INVALID_PAYLOAD;
+                entry.errorMessage = "Component function type is not available.";
+            } else {
+                const size_t parameterCount = wasmtime_component_func_type_param_count(functionType);
+                entry.parameterTypes.reserve(parameterCount);
+                bool paramsOk = true;
+                for (size_t index = 0; index < parameterCount; ++index) {
+                    const char* parameterName = nullptr;
+                    size_t parameterNameSize = 0;
+                    wasmtime_component_valtype_t paramType{};
+                    if (!wasmtime_component_func_type_param_nth(functionType, index, &parameterName, &parameterNameSize, &paramType)) {
+                        paramsOk = false;
+                        break;
+                    }
+                    entry.parameterTypes.push_back(paramType);
+                }
+                if (!paramsOk) {
+                    for (auto& paramType : entry.parameterTypes) {
+                        wasmtime_component_valtype_delete(&paramType);
+                    }
+                    entry.parameterTypes.clear();
+                    entry.errorCode = WasmlineErrorCode::INVALID_PAYLOAD;
+                    entry.errorMessage = "Component parameter type is not available.";
+                } else {
+                    entry.hasResult = wasmtime_component_func_type_result(functionType, &entry.resultType);
+                    entry.valid = true;
+                }
+                wasmtime_component_func_type_delete(functionType);
+            }
+        }
+        const auto [inserted, _] = exportCache_.emplace(std::string(exportName), std::move(entry));
+        return inserted->second;
+    }
+
     InvocationResult ComponentSession::invoke(std::string_view exportName, const std::vector<ComponentValue>& arguments) {
         if (std::find(activeComponentSessions.begin(), activeComponentSessions.end(), this) != activeComponentSessions.end()) {
             return InvocationResult::failure(WasmlineErrorCode::COMPONENT_CALL_FAILED,
@@ -1834,53 +1896,27 @@ namespace wasmline {
             return InvocationResult::failure(WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND, "Component export name is empty.");
         }
 
-        ExportIndexGuard exportIndices;
-        if (!resolveExportPath(&instance_, context_, nullptr, exportName, &exportIndices)) {
-            return InvocationResult::failure(WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND, "Component export is not available.");
+        const CachedComponentExport& prepared = findOrCacheExport(exportName);
+        if (!prepared.valid) {
+            return InvocationResult::failure(prepared.errorCode,
+                                             prepared.errorMessage ? prepared.errorMessage : "Component export is not available.");
         }
 
-        wasmtime_component_func_t function{};
-        const bool found = wasmtime_component_instance_get_func(&instance_, context_, exportIndices.values.back(), &function);
-        if (!found) {
-            return InvocationResult::failure(WasmlineErrorCode::COMPONENT_EXPORT_NOT_FOUND, "Component export is not a function.");
-        }
-
-        wasmtime_component_func_type_t* functionType = wasmtime_component_func_type(&function, context_);
-        if (!functionType) {
-            return InvocationResult::failure(WasmlineErrorCode::INVALID_PAYLOAD, "Component function type is not available.");
-        }
-
-        const size_t parameterCount = wasmtime_component_func_type_param_count(functionType);
+        const size_t parameterCount = prepared.parameterTypes.size();
         if (parameterCount != arguments.size()) {
-            wasmtime_component_func_type_delete(functionType);
             return InvocationResult::failure(WasmlineErrorCode::INVALID_PAYLOAD, "Component parameter count does not match.");
         }
 
-        std::vector<wasmtime_component_valtype_t> parameterTypes(parameterCount);
-        std::vector<bool> parameterTypeOwned(parameterCount, false);
         std::vector<wasmtime_component_val_t> callArguments(parameterCount);
         std::vector<uint64_t> transientBorrowed;
         std::vector<uint64_t> loweredOwned;
         ComponentConversionScope conversionScope(this, &transientBorrowed, &loweredOwned);
         resourceConversionInvalid_ = false;
         for (size_t index = 0; index < parameterCount; ++index) {
-            const char* parameterName = nullptr;
-            size_t parameterNameSize = 0;
-            if (!wasmtime_component_func_type_param_nth(functionType, index, &parameterName, &parameterNameSize, &parameterTypes[index])) {
-                for (size_t typeIndex = 0; typeIndex < index; ++typeIndex) {
-                    if (parameterTypeOwned[typeIndex]) wasmtime_component_valtype_delete(&parameterTypes[typeIndex]);
-                    wasmtime_component_val_delete(&callArguments[typeIndex]);
+            if (!convertToWasmtime(arguments[index], prepared.parameterTypes[index], &callArguments[index])) {
+                for (size_t argIndex = 0; argIndex <= index; ++argIndex) {
+                    wasmtime_component_val_delete(&callArguments[argIndex]);
                 }
-                wasmtime_component_func_type_delete(functionType);
-                return InvocationResult::failure(WasmlineErrorCode::INVALID_PAYLOAD, "Component parameter type is not available.");
-            }
-            parameterTypeOwned[index] = true;
-            if (!convertToWasmtime(arguments[index], parameterTypes[index], &callArguments[index])) {
-                for (size_t typeIndex = 0; typeIndex < parameterCount; ++typeIndex) {
-                    if (parameterTypeOwned[typeIndex]) wasmtime_component_valtype_delete(&parameterTypes[typeIndex]);
-                    if (typeIndex <= index) wasmtime_component_val_delete(&callArguments[typeIndex]);
-                }
-                wasmtime_component_func_type_delete(functionType);
                 const bool invalidResource = resourceConversionInvalid_;
                 resourceConversionInvalid_ = false;
                 return InvocationResult::failure(
@@ -1892,17 +1928,14 @@ namespace wasmline {
         resourceConversionInvalid_ = false;
         commitLoweredOwnedResources(loweredOwned);
 
-        wasmtime_component_valtype_t resultType{};
-        const bool hasResult = wasmtime_component_func_type_result(functionType, &resultType);
+        const bool hasResult = prepared.hasResult;
         std::vector<wasmtime_component_val_t> callResults(hasResult ? 1 : 0);
         ComponentInvocationScope invocationScope(this);
-        wasmtime_error_t* callError = wasmtime_component_func_call(&function, context_, callArguments.data(), callArguments.size(),
+        wasmtime_error_t* callError = wasmtime_component_func_call(&prepared.func, context_, callArguments.data(), callArguments.size(),
                                                                    callResults.data(), callResults.size());
         for (size_t index = 0; index < parameterCount; ++index) {
-            if (parameterTypeOwned[index]) wasmtime_component_valtype_delete(&parameterTypes[index]);
             wasmtime_component_val_delete(&callArguments[index]);
         }
-        wasmtime_component_func_type_delete(functionType);
 
         if (callError) {
             const std::string message = wasmtime::errorMessage(callError);
@@ -1910,7 +1943,6 @@ namespace wasmline {
             wasmtime_error_delete(callError);
             for (auto& value : callResults)
                 wasmtime_component_val_delete(&value);
-            if (hasResult) wasmtime_component_valtype_delete(&resultType);
             clearTransientResources(transientBorrowed);
             return InvocationResult::failure(trap ? WasmlineErrorCode::COMPONENT_TRAP : WasmlineErrorCode::COMPONENT_CALL_FAILED, message);
         }
@@ -1918,9 +1950,8 @@ namespace wasmline {
         std::vector<ComponentValue> values;
         if (hasResult) {
             ComponentValue value;
-            const bool converted = convertFromWasmtime(callResults[0], resultType, &value);
+            const bool converted = convertFromWasmtime(callResults[0], prepared.resultType, &value);
             wasmtime_component_val_delete(&callResults[0]);
-            wasmtime_component_valtype_delete(&resultType);
             clearTransientResources(transientBorrowed);
             if (!converted) {
                 return InvocationResult::failure(WasmlineErrorCode::INVALID_PAYLOAD, "Component result value does not match its type.");
