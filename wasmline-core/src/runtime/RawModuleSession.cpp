@@ -36,6 +36,25 @@ namespace wasmline {
          * Date: 2026-08-25
          * Author: crowforkotlin
          */
+        class CallBusyGuard final {
+        public:
+            explicit CallBusyGuard(std::atomic<bool>& busy) noexcept
+                : busy_(busy), acquired_(!busy.exchange(true, std::memory_order_acquire)) {}
+
+            ~CallBusyGuard() {
+                if (acquired_) busy_.store(false, std::memory_order_release);
+            }
+
+            bool owns() const noexcept { return acquired_; }
+
+            CallBusyGuard(const CallBusyGuard&) = delete;
+            CallBusyGuard& operator=(const CallBusyGuard&) = delete;
+
+        private:
+            std::atomic<bool>& busy_;
+            bool acquired_;
+        };
+
         class ImportCallbackGuard final {
         public:
             /** Marks the callback active until this guard is destroyed. */
@@ -157,6 +176,8 @@ namespace wasmline {
     }
 
     RawModuleSession::~RawModuleSession() {
+        while (callBusy_.exchange(true, std::memory_order_acquire)) {
+        }
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         importBindings_.clear();
         if (importUserFinalizer_ && importCallbackUser_) importUserFinalizer_(importCallbackUser_);
@@ -165,6 +186,7 @@ namespace wasmline {
         if (store_) wasmtime_store_delete(store_);
         if (module_) wasmtime_module_delete(module_);
         if (engine_) wasm_engine_delete(engine_);
+        callBusy_.store(false, std::memory_order_release);
     }
 
     bool RawModuleSession::initialize() {
@@ -427,8 +449,8 @@ namespace wasmline {
 
     bool RawModuleSession::invokePreparedScalar(const PreparedExport& prepared, wasmtime_val_raw_t* slots, size_t slotCount,
                                                 WasmlineErrorCode* outErrorCode) {
-        std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
-        if (!lock.owns_lock()) {
+        CallBusyGuard busyGuard(callBusy_);
+        if (!busyGuard.owns()) {
             if (outErrorCode) *outErrorCode = WasmlineErrorCode::CONCURRENT_ACCESS;
             return false;
         }
@@ -473,6 +495,10 @@ namespace wasmline {
     }
 
     InvocationResult RawModuleSession::invoke(std::string_view exportName, const std::vector<RawValue>& arguments) {
+        CallBusyGuard busyGuard(callBusy_);
+        if (!busyGuard.owns()) {
+            return InvocationResult::failure(WasmlineErrorCode::CONCURRENT_ACCESS, "Raw module session already has an active operation.");
+        }
         std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
         if (!lock.owns_lock()) {
             return InvocationResult::failure(WasmlineErrorCode::CONCURRENT_ACCESS, "Raw module session already has an active operation.");

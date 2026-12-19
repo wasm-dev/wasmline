@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -107,6 +108,7 @@ namespace wasmline {
         };
 
         mutable std::recursive_mutex mutex_;
+        mutable std::atomic<bool> callBusy_{false};
         std::vector<std::unique_ptr<ImportBinding>> importBindings_;
         RawImportCallback importCallback_ = nullptr;
         RawImportBufferFree importBufferFree_ = nullptr;
