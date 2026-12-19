@@ -127,6 +127,72 @@ private class JniCoreWasmSession(
 ) : CoreWasmBackendSession {
     private val lock = WasmlineRuntimeLock()
     private var closed = false
+    private val preparedExports = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun preparedHandleFor(exportName: String): Long {
+        preparedExports[exportName]?.let { return it }
+        val handle = JniWasmlineBindings.prepareRawInstanceExport(sessionKey, exportName)
+        if (handle == 0L) return 0L
+        val existing = preparedExports.putIfAbsent(exportName, handle)
+        if (existing != null) {
+            JniWasmlineBindings.closePreparedRawExport(handle)
+            return existing
+        }
+        return handle
+    }
+
+    private fun tryInvokePreparedScalar(
+        exportName: String,
+        arguments: List<RawValue>,
+        resultTypes: List<RawValueType>,
+    ): WasmlineCallResult<List<RawValue>>? {
+        val argCount = arguments.size
+        val resCount = resultTypes.size
+        if (argCount == 2 && resCount == 1 &&
+            arguments[0] is RawValue.I32 && arguments[1] is RawValue.I32 && resultTypes[0] == RawValueType.I32
+        ) {
+            val handle = preparedHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedI32I32ToI32(
+                handle,
+                (arguments[0] as RawValue.I32).value,
+                (arguments[1] as RawValue.I32).value,
+            )
+            if ((packed ushr 32) == 0L) return WasmlineCallResult.Success(listOf(RawValue.I32(packed.toInt())))
+            return null
+        }
+        if (argCount == 1 && resCount == 1 &&
+            arguments[0] is RawValue.I32 && resultTypes[0] == RawValueType.I32
+        ) {
+            val handle = preparedHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedI32ToI32(handle, (arguments[0] as RawValue.I32).value)
+            if ((packed ushr 32) == 0L) return WasmlineCallResult.Success(listOf(RawValue.I32(packed.toInt())))
+            return null
+        }
+        if (argCount == 0 && resCount == 1 && resultTypes[0] == RawValueType.I32) {
+            val handle = preparedHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedVoidToI32(handle)
+            if ((packed ushr 32) == 0L) return WasmlineCallResult.Success(listOf(RawValue.I32(packed.toInt())))
+            return null
+        }
+        if (argCount == 0 && resCount == 1 && resultTypes[0] == RawValueType.F32) {
+            val handle = preparedHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedVoidToF32(handle)
+            if ((packed ushr 32) == 0L) return WasmlineCallResult.Success(listOf(RawValue.F32(Float.fromBits(packed.toInt()))))
+            return null
+        }
+        if (argCount == 1 && resCount == 0 && arguments[0] is RawValue.I32) {
+            val handle = preparedHandleFor(exportName)
+            if (handle == 0L) return null
+            val err = JniWasmlineBindings.invokePreparedI32ToVoid(handle, (arguments[0] as RawValue.I32).value)
+            if (err == 0) return WasmlineCallResult.Success(emptyList())
+            return null
+        }
+        return null
+    }
 
     override fun invoke(
         exportName: String,
@@ -134,6 +200,7 @@ private class JniCoreWasmSession(
         resultTypes: List<RawValueType>,
     ): WasmlineCallResult<List<RawValue>> {
         if (lock.withLock { closed }) return coreFailure(WasmlineErrorCode.SESSION_CLOSED, "Native Core Wasm session is closed.")
+        tryInvokePreparedScalar(exportName, arguments, resultTypes)?.let { return it }
         val encodedArguments = when (val encoded = WasmlineTypedInvocationCodec.encodeRawArguments(arguments)) {
             is WasmlineCallResult.Failure -> return encoded
             is WasmlineCallResult.Success -> encoded.value
@@ -154,6 +221,10 @@ private class JniCoreWasmSession(
         }
         if (!shouldRelease) return
         try {
+            for (handle in preparedExports.values) {
+                JniWasmlineBindings.closePreparedRawExport(handle)
+            }
+            preparedExports.clear()
             JniWasmlineBindings.coreReleaseSession(sessionKey)
         } finally {
             onClosed()
