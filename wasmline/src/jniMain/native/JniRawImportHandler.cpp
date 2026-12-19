@@ -71,9 +71,43 @@ JniRawImportHandler::~JniRawImportHandler() {
     JNIEnv* env = nullptr;
     bool attached = false;
     if (!attach(jvm_, &env, &attached)) return;
+    {
+        std::lock_guard<std::mutex> lock(stringCacheMutex_);
+        for (auto& entry : stringCache_) {
+            if (entry.second) env->DeleteGlobalRef(entry.second);
+        }
+        stringCache_.clear();
+    }
     env->DeleteGlobalRef(dispatcher_);
     dispatcher_ = nullptr;
     if (attached) jvm_->DetachCurrentThread();
+}
+
+jstring JniRawImportHandler::getOrCacheString(JNIEnv* env, std::string_view text) {
+    {
+        std::lock_guard<std::mutex> lock(stringCacheMutex_);
+        const auto it = stringCache_.find(text);
+        if (it != stringCache_.end()) return it->second;
+    }
+    jstring local = newJavaStringFromUtf8(env, std::string(text));
+    if (!local || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (local) env->DeleteLocalRef(local);
+        return nullptr;
+    }
+    jstring global = static_cast<jstring>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!global || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (global) env->DeleteGlobalRef(global);
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(stringCacheMutex_);
+    const auto [it, inserted] = stringCache_.emplace(std::string(text), global);
+    if (!inserted) {
+        env->DeleteGlobalRef(global);
+    }
+    return it->second;
 }
 
 bool JniRawImportHandler::isValid() const noexcept {
@@ -93,28 +127,19 @@ char* JniRawImportHandler::invoke(const char* sessionKey, const char* module, si
     const auto detach = [&]() {
         if (attached) jvm_->DetachCurrentThread();
     };
-    const std::string moduleText(module, moduleLen);
-    const std::string nameText(name, nameLen);
-    jstring jModule = newJavaStringFromUtf8(env, moduleText);
-    if (!jModule || env->ExceptionCheck()) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (jModule) env->DeleteLocalRef(jModule);
+    jstring jModule = getOrCacheString(env, std::string_view(module, moduleLen));
+    if (!jModule) {
         detach();
         return nullptr;
     }
-    jstring jName = newJavaStringFromUtf8(env, nameText);
-    if (!jName || env->ExceptionCheck()) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        env->DeleteLocalRef(jModule);
-        if (jName) env->DeleteLocalRef(jName);
+    jstring jName = getOrCacheString(env, std::string_view(name, nameLen));
+    if (!jName) {
         detach();
         return nullptr;
     }
     jbyteArray jArguments = env->NewByteArray(static_cast<jsize>(argumentsLen));
     if (!jArguments || env->ExceptionCheck()) {
         if (env->ExceptionCheck()) env->ExceptionClear();
-        env->DeleteLocalRef(jModule);
-        env->DeleteLocalRef(jName);
         if (jArguments) env->DeleteLocalRef(jArguments);
         detach();
         return nullptr;
@@ -124,16 +149,12 @@ char* JniRawImportHandler::invoke(const char* sessionKey, const char* module, si
                                 static_cast<const jbyte*>(arguments));
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            env->DeleteLocalRef(jModule);
-            env->DeleteLocalRef(jName);
             env->DeleteLocalRef(jArguments);
             detach();
             return nullptr;
         }
     }
     jobject result = env->CallObjectMethod(dispatcher_, method_, jModule, jName, jArguments);
-    env->DeleteLocalRef(jModule);
-    env->DeleteLocalRef(jName);
     env->DeleteLocalRef(jArguments);
     if (env->ExceptionCheck() || !result) {
         if (env->ExceptionCheck()) env->ExceptionClear();

@@ -8,6 +8,10 @@
 #pragma once
 
 #include <jni.h>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
 
 #include "../../nativeMain/native/WasmlineNative.h"
 
@@ -43,7 +47,11 @@ public:
     static void freeBuffer(char* buffer);
 
 private:
+    jstring getOrCacheString(JNIEnv* env, std::string_view text);
+
     JavaVM* jvm_ = nullptr;
     jobject dispatcher_ = nullptr;
     jmethodID method_ = nullptr;
+    std::mutex stringCacheMutex_;
+    std::map<std::string, jstring, std::less<>> stringCache_;
 };
