@@ -55,11 +55,55 @@ JniHostHandler::~JniHostHandler() {
         return;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(actionCacheMutex_);
+        for (auto& entry : actionCache_) {
+            if (entry.second) env->DeleteGlobalRef(entry.second);
+        }
+        actionCache_.clear();
+    }
+
     if (javaDispatcherRef) {
         env->DeleteGlobalRef(javaDispatcherRef);
     }
 
     if (attached) jvm->DetachCurrentThread();
+}
+
+jstring JniHostHandler::getOrCacheAction(JNIEnv* env, std::string_view action, bool* isLocalOut) {
+    *isLocalOut = false;
+    {
+        std::lock_guard<std::mutex> lock(actionCacheMutex_);
+        const auto it = actionCache_.find(action);
+        if (it != actionCache_.end()) return it->second;
+    }
+    jstring local = newJavaStringFromUtf8(env, std::string(action));
+    if (!local || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (local) env->DeleteLocalRef(local);
+        return nullptr;
+    }
+    constexpr size_t kMaxCachedActions = 256;
+    {
+        std::lock_guard<std::mutex> lock(actionCacheMutex_);
+        if (actionCache_.size() >= kMaxCachedActions) {
+            *isLocalOut = true;
+            return local;
+        }
+    }
+    jstring global = static_cast<jstring>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!global || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (global) env->DeleteGlobalRef(global);
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(actionCacheMutex_);
+    const auto [it, inserted] = actionCache_.emplace(std::string(action), global);
+    if (!inserted) {
+        env->DeleteGlobalRef(global);
+    }
+    return it->second;
 }
 
 /** Dispatches the outbound call and returns the encoded host result. */
@@ -105,11 +149,9 @@ std::string JniHostHandler::onOutboundInvoke(const std::string_view action, cons
             "Wasmline outbound JNI payload is too large.");
     }
 
-    const std::string actionText(action);
-    jstring jAction = newJavaStringFromUtf8(env, actionText);
-    if (!jAction || env->ExceptionCheck()) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        if (jAction) env->DeleteLocalRef(jAction);
+    bool actionIsLocal = false;
+    jstring jAction = getOrCacheAction(env, action, &actionIsLocal);
+    if (!jAction) {
         detach();
         return wasmline::WasmlineResponseCodec::failure(
             wasmline::WasmlineErrorCode::TRANSPORT_FAILURE,
@@ -118,7 +160,7 @@ std::string JniHostHandler::onOutboundInvoke(const std::string_view action, cons
     jbyteArray jPayload = env->NewByteArray((jsize)payload.size());
     if (!jPayload || env->ExceptionCheck()) {
         if (env->ExceptionCheck()) env->ExceptionClear();
-        env->DeleteLocalRef(jAction);
+        if (actionIsLocal) env->DeleteLocalRef(jAction);
         if (jPayload) env->DeleteLocalRef(jPayload);
         detach();
         return wasmline::WasmlineResponseCodec::failure(
@@ -129,7 +171,7 @@ std::string JniHostHandler::onOutboundInvoke(const std::string_view action, cons
         env->SetByteArrayRegion(jPayload, 0, (jsize)payload.size(), (const jbyte *) payload.data());
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            env->DeleteLocalRef(jAction);
+            if (actionIsLocal) env->DeleteLocalRef(jAction);
             env->DeleteLocalRef(jPayload);
             detach();
             return wasmline::WasmlineResponseCodec::failure(
@@ -140,7 +182,7 @@ std::string JniHostHandler::onOutboundInvoke(const std::string_view action, cons
 
     jobject jResult = env->CallObjectMethod(javaDispatcherRef, dispatchMethodId, jAction, jPayload);
 
-    env->DeleteLocalRef(jAction);
+    if (actionIsLocal) env->DeleteLocalRef(jAction);
     env->DeleteLocalRef(jPayload);
 
     if (env->ExceptionCheck()) {

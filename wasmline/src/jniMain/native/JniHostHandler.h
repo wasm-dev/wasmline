@@ -6,6 +6,10 @@
  */
 
 #pragma once
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
 #include "jni.h"
 #include "wasmline/runtime/OutboundHandler.h"
 
@@ -25,7 +29,11 @@ public:
     bool isValid() const noexcept;
 
 private:
+    jstring getOrCacheAction(JNIEnv* env, std::string_view action, bool* isLocalOut);
+
     JavaVM* jvm = nullptr;
     jobject javaDispatcherRef = nullptr;
     jmethodID dispatchMethodId = nullptr;
+    std::mutex actionCacheMutex_;
+    std::map<std::string, jstring, std::less<>> actionCache_;
 };
