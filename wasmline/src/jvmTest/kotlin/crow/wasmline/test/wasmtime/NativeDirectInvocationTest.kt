@@ -1308,4 +1308,50 @@ class NativeDirectInvocationTest {
             "Core RAW_EXPORT fixture must be a precompiled .cwasm or .pwasm artifact, not '$filename'.",
         )
     }
+
+    @Test
+    fun preparedRawExportScalarFastPathCoversSuccessFailureAndClose() {
+        val artifact = copyAotCoreFixture()
+        val key = "prepared-scalar-test"
+        try {
+            val loaded = JniWasmlineBindings.loadModule(key, artifact.absolutePath, coreAotFormat(artifact.name))
+            assertIs<WasmlineCallResult.Success<Unit>>(loaded)
+
+            val addHandle = JniWasmlineBindings.prepareRawExport(key, "add")
+            assertTrue(addHandle != 0L, "Expected non-zero prepared handle for add")
+            val addPacked = JniWasmlineBindings.invokePreparedI32I32ToI32(addHandle, 2, 3)
+            assertEquals(0L, addPacked ushr 32)
+            assertEquals(5, addPacked.toInt())
+
+            // Wrong arity returns non-zero error code in upper 32 bits.
+            val wrongArity = JniWasmlineBindings.invokePreparedI32ToI32(addHandle, 2)
+            assertTrue((wrongArity ushr 32) != 0L, "Expected error for arity mismatch")
+
+            val add64Handle = JniWasmlineBindings.prepareRawExport(key, "add64")
+            assertTrue(add64Handle != 0L)
+            val errOut = IntArray(1)
+            val sum64 = JniWasmlineBindings.invokePreparedI64I64ToI64(add64Handle, 7L, 8L, errOut)
+            assertEquals(0, errOut[0])
+            assertEquals(15L, sum64)
+
+            val voidHandle = JniWasmlineBindings.prepareRawExport(key, "void")
+            assertTrue(voidHandle != 0L)
+            assertEquals(0, JniWasmlineBindings.invokePreparedI32ToVoid(voidHandle, 42))
+
+            // Explicit close invalidates handle safely.
+            JniWasmlineBindings.closePreparedRawExport(addHandle)
+            val afterClose = JniWasmlineBindings.invokePreparedI32I32ToI32(addHandle, 2, 3)
+            assertTrue((afterClose ushr 32) != 0L, "Expected closed handle error after close")
+
+            // Releasing module invalidates remaining prepared handles safely.
+            JniWasmlineBindings.releaseModule(key)
+            val afterRelease = JniWasmlineBindings.invokePreparedI32ToVoid(voidHandle, 1)
+            assertTrue(afterRelease != 0, "Expected closed handle error after module release")
+            JniWasmlineBindings.closePreparedRawExport(add64Handle)
+            JniWasmlineBindings.closePreparedRawExport(voidHandle)
+        } finally {
+            JniWasmlineBindings.releaseModule(key)
+            artifact.delete()
+        }
+    }
 }
