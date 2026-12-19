@@ -59,6 +59,8 @@ internal class BrowserWasmline(private val moduleKey: String) {
 
     fun invokeRawCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> = unsupportedTypedInvocation(exportName)
 
+    fun tryInvokeRawScalar(exportName: String, arguments: List<RawValue>): WasmlineCallResult<WasmlineRawCallResult>? = null
+
     fun invokeComponentCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> =
         unsupportedTypedInvocation(exportName)
 

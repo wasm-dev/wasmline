@@ -26,6 +26,8 @@ fun Wasmline.invokeRawResult(exportName: String, arguments: List<RawValue> = emp
     val protocolError = validateProtocol(WasmlineInvocationProtocol.RAW_EXPORT, exportName)
     if (protocolError != null) return protocolError
 
+    tryInvokeRawScalar(exportName, arguments)?.let { return it }
+
     return when (val encoded = WasmlineTypedInvocationCodec.encodeRawArguments(arguments)) {
         is WasmlineCallResult.Failure -> encoded
 

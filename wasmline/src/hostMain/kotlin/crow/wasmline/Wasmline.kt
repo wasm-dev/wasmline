@@ -42,6 +42,7 @@ expect class Wasmline internal constructor(moduleKey: String, config: WasmlineCo
     internal fun setComponentHostDispatcher(dispatcher: WasmlineComponentHostDispatcher)
     internal fun call(action: String, inputBytes: ByteArray): ByteArray
     internal fun invokeRawCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray>
+    internal fun tryInvokeRawScalar(exportName: String, arguments: List<RawValue>): WasmlineCallResult<WasmlineRawCallResult>?
     internal fun invokeComponentCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray>
     internal fun instantiateComponentInstance(instanceKey: String, dispatcher: WasmlineComponentHostDispatcher): Boolean
     internal fun invokeComponentInstanceCarrier(

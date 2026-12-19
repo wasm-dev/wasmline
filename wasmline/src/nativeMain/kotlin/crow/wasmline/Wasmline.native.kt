@@ -110,6 +110,11 @@ actual class Wasmline internal actual constructor(
             wasmline_invoke_raw(moduleKey, exportName, exportName.utf8ByteLength(), dataPtr, dataSize, outLen)
         }
 
+    internal actual fun tryInvokeRawScalar(
+        exportName: String,
+        arguments: List<RawValue>,
+    ): WasmlineCallResult<WasmlineRawCallResult>? = null
+
     internal actual fun createCoreWasmBackend(): WasmlineCallResult<CoreWasmBackendModule> =
         createNativeCoreWasmBackend(moduleKey, descriptor)
 

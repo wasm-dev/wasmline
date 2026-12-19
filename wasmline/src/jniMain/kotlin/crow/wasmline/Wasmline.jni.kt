@@ -24,6 +24,7 @@ actual class Wasmline internal actual constructor(
     actual val descriptor: WasmlineArtifactDescriptor,
 ) {
     private val lifecycle = WasmlineHandleState(this)
+    private val preparedRawExports = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     internal actual val hostServiceRegistry: WasmlineHostServiceRegistry = WasmlineHostServiceRegistry()
     internal actual val componentModuleState: WasmlineComponentModuleState = WasmlineComponentModuleState(this)
@@ -52,6 +53,48 @@ actual class Wasmline internal actual constructor(
 
     internal actual fun invokeRawCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> =
         decodeNativeCarrier(JniWasmlineBindings.invokeRaw(moduleKey, exportName, arguments))
+
+    private fun preparedRawHandleFor(exportName: String): Long {
+        preparedRawExports[exportName]?.let { return it }
+        val handle = JniWasmlineBindings.prepareRawExport(moduleKey, exportName)
+        if (handle == 0L) return 0L
+        val existing = preparedRawExports.putIfAbsent(exportName, handle)
+        if (existing != null) {
+            JniWasmlineBindings.closePreparedRawExport(handle)
+            return existing
+        }
+        return handle
+    }
+
+    internal actual fun tryInvokeRawScalar(
+        exportName: String,
+        arguments: List<RawValue>,
+    ): WasmlineCallResult<WasmlineRawCallResult>? {
+        val count = arguments.size
+        if (count == 2 && arguments[0] is RawValue.I32 && arguments[1] is RawValue.I32) {
+            val handle = preparedRawHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedI32I32ToI32(
+                handle,
+                (arguments[0] as RawValue.I32).value,
+                (arguments[1] as RawValue.I32).value,
+            )
+            if ((packed ushr 32) == 0L) {
+                return WasmlineCallResult.Success(WasmlineRawCallResult(listOf(RawValue.I32(packed.toInt()))))
+            }
+            return null
+        }
+        if (count == 1 && arguments[0] is RawValue.I32) {
+            val handle = preparedRawHandleFor(exportName)
+            if (handle == 0L) return null
+            val packed = JniWasmlineBindings.invokePreparedI32ToI32(handle, (arguments[0] as RawValue.I32).value)
+            if ((packed ushr 32) == 0L) {
+                return WasmlineCallResult.Success(WasmlineRawCallResult(listOf(RawValue.I32(packed.toInt()))))
+            }
+            return null
+        }
+        return null
+    }
 
     internal actual fun createCoreWasmBackend(): WasmlineCallResult<CoreWasmBackendModule> = createJniCoreWasmBackend(moduleKey, descriptor)
 
@@ -93,6 +136,10 @@ actual class Wasmline internal actual constructor(
 
     actual fun close() {
         if (!lifecycle.beginClose()) return
+        for (handle in preparedRawExports.values) {
+            JniWasmlineBindings.closePreparedRawExport(handle)
+        }
+        preparedRawExports.clear()
         lifecycle.closeCoreModule()
         componentModuleState.close()
         hostServiceRegistry.clear()
