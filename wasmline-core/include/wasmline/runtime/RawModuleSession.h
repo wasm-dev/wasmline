@@ -10,11 +10,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "wasmline/invocation/RawWasmTypes.h"
@@ -61,6 +61,17 @@ namespace wasmline {
         /** Returns and clears the last structured failure raised by an import. */
         InvocationResult takeLastImportFailure();
 
+        /**
+         * Cached export metadata for fast unchecked invocation.
+         */
+        struct PreparedExport {
+            wasmtime_func_t func{};
+            RawFunctionSignature signature;
+            bool valid = false;
+            WasmlineErrorCode errorCode = WasmlineErrorCode::EXPORT_NOT_FOUND;
+            const char* errorMessage = nullptr;
+        };
+
     private:
         friend class RawSessionRegistry;
 
@@ -74,6 +85,7 @@ namespace wasmline {
         bool initialized_ = false;
         bool importCallbackActive_ = false;
         std::string memoryExportName_ = "memory";
+        std::map<std::string, PreparedExport, std::less<>> exportCache_;
         /**
          * Owns one native import definition and its parent session pointer.
          *
@@ -98,6 +110,12 @@ namespace wasmline {
         static bool toWasmtimeValue(const RawValue& value, wasmtime_val_t* result);
 
         static bool toRawValue(const wasmtime_val_t& value, RawValue* result);
+
+        static bool toWasmtimeRawValue(const RawValue& value, wasmtime_val_raw_t* result);
+
+        static bool fromWasmtimeRawValue(RawValue::Type type, const wasmtime_val_raw_t& value, RawValue* result);
+
+        const PreparedExport& findOrCacheExport(std::string_view exportName);
 
         static wasm_trap_t* importTrampoline(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t nargs,
                                              wasmtime_val_t* results, size_t nresults);

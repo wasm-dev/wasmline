@@ -51,10 +51,7 @@ namespace wasmline {
             bool& active_;
         };
 
-        void unrootValues(std::vector<wasmtime_val_t>& values) {
-            for (auto& value : values)
-                wasmtime_val_unroot(&value);
-        }
+        constexpr size_t kInlineRawValueSlots = 8;
 
         std::string nameText(const wasm_name_t* name) {
             if (!name || !name->data || name->size == 0) return {};
@@ -385,6 +382,40 @@ namespace wasmline {
         return signature;
     }
 
+    const RawModuleSession::PreparedExport& RawModuleSession::findOrCacheExport(std::string_view exportName) {
+        const auto existing = exportCache_.find(exportName);
+        if (existing != exportCache_.end()) return existing->second;
+
+        PreparedExport entry;
+        wasmtime_extern_t exported{};
+        if (!wasmtime_instance_export_get(context_, &instance_, exportName.data(), exportName.size(), &exported)) {
+            entry.errorCode = WasmlineErrorCode::EXPORT_NOT_FOUND;
+            entry.errorMessage = "Raw export is not available.";
+        } else if (exported.kind != WASMTIME_EXTERN_FUNC) {
+            entry.errorCode = WasmlineErrorCode::EXPORT_KIND_MISMATCH;
+            entry.errorMessage = "Raw export is not a function.";
+        } else {
+            wasm_functype_t* functionType = wasmtime_func_type(context_, &exported.of.func);
+            if (!functionType) {
+                entry.errorCode = WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED;
+                entry.errorMessage = "Raw export type is not available.";
+            } else {
+                bool supported = false;
+                entry.signature = signatureOf(functionType, &supported);
+                wasm_functype_delete(functionType);
+                if (!supported) {
+                    entry.errorCode = WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED;
+                    entry.errorMessage = "Raw export uses an unsupported value type.";
+                } else {
+                    entry.func = exported.of.func;
+                    entry.valid = true;
+                }
+            }
+        }
+        const auto [inserted, _] = exportCache_.emplace(std::string(exportName), std::move(entry));
+        return inserted->second;
+    }
+
     InvocationResult RawModuleSession::invoke(std::string_view exportName, const std::vector<RawValue>& arguments) {
         std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
         if (!lock.owns_lock()) {
@@ -396,50 +427,40 @@ namespace wasmline {
             return InvocationResult::failure(WasmlineErrorCode::REENTRANT_CALL, "Raw import callback cannot reenter its session.");
         if (exportName.empty()) return InvocationResult::failure(WasmlineErrorCode::EXPORT_NOT_FOUND, "Raw export name is empty.");
 
-        wasmtime_extern_t exported{};
-        if (!wasmtime_instance_export_get(context_, &instance_, exportName.data(), exportName.size(), &exported)) {
-            return InvocationResult::failure(WasmlineErrorCode::EXPORT_NOT_FOUND, "Raw export is not available.");
+        const PreparedExport& prepared = findOrCacheExport(exportName);
+        if (!prepared.valid) {
+            return InvocationResult::failure(prepared.errorCode, prepared.errorMessage ? prepared.errorMessage : "Raw export is not available.");
         }
-        if (exported.kind != WASMTIME_EXTERN_FUNC) {
-            return InvocationResult::failure(WasmlineErrorCode::EXPORT_KIND_MISMATCH, "Raw export is not a function.");
-        }
-        wasm_functype_t* functionType = wasmtime_func_type(context_, &exported.of.func);
-        if (!functionType)
-            return InvocationResult::failure(WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED, "Raw export type is not available.");
-
-        bool supported = false;
-        const RawFunctionSignature signature = signatureOf(functionType, &supported);
-        if (!supported) {
-            wasm_functype_delete(functionType);
-            return InvocationResult::failure(WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED, "Raw export uses an unsupported value type.");
-        }
+        const RawFunctionSignature& signature = prepared.signature;
         if (arguments.size() != signature.parameters.size()) {
-            wasm_functype_delete(functionType);
             return InvocationResult::failure(WasmlineErrorCode::ARGUMENT_COUNT_MISMATCH, "Raw export parameter count does not match.");
         }
         for (size_t index = 0; index < arguments.size(); ++index) {
             if (arguments[index].type != signature.parameters[index]) {
-                wasm_functype_delete(functionType);
                 return InvocationResult::failure(WasmlineErrorCode::ARGUMENT_TYPE_MISMATCH, "Raw export parameter type does not match.");
             }
         }
 
-        std::vector<wasmtime_val_t> callArguments(arguments.size());
-        std::vector<wasmtime_val_t> callResults(signature.results.size());
+        const size_t slotCount = std::max(arguments.size(), signature.results.size());
+        wasmtime_val_raw_t inlineSlots[kInlineRawValueSlots];
+        std::vector<wasmtime_val_raw_t> heapSlots;
+        wasmtime_val_raw_t* rawSlots = inlineSlots;
+        if (slotCount > kInlineRawValueSlots) {
+            heapSlots.resize(slotCount);
+            rawSlots = heapSlots.data();
+        }
         for (size_t index = 0; index < arguments.size(); ++index) {
-            if (!toWasmtimeValue(arguments[index], &callArguments[index])) {
-                wasm_functype_delete(functionType);
+            if (!toWasmtimeRawValue(arguments[index], &rawSlots[index])) {
                 return InvocationResult::failure(WasmlineErrorCode::ARGUMENT_TYPE_MISMATCH, "Raw export argument is unsupported.");
             }
         }
+
         wasm_trap_t* trap = nullptr;
-        wasmtime_error_t* callError = wasmtime_func_call(context_, &exported.of.func, callArguments.data(), callArguments.size(),
-                                                         callResults.data(), callResults.size(), &trap);
-        wasm_functype_delete(functionType);
+        wasmtime_error_t* callError =
+            wasmtime_func_call_unchecked(context_, &prepared.func, slotCount > 0 ? rawSlots : nullptr, slotCount, &trap);
         if (callError) {
             const std::string message = wasmtime::errorMessage(callError);
             wasmtime_error_delete(callError);
-            unrootValues(callResults);
             if (!lastImportFailure_.isSuccess()) {
                 InvocationResult failure = lastImportFailure_;
                 lastImportFailure_ = InvocationResult::success();
@@ -454,7 +475,6 @@ namespace wasmline {
         if (trap) {
             const std::string message = wasmtime::trapMessage(trap);
             wasm_trap_delete(trap);
-            unrootValues(callResults);
             if (!lastImportFailure_.isSuccess()) {
                 InvocationResult failure = lastImportFailure_;
                 lastImportFailure_ = InvocationResult::success();
@@ -468,16 +488,14 @@ namespace wasmline {
         }
 
         std::vector<RawValue> values;
-        values.reserve(callResults.size());
-        for (const auto& value : callResults) {
+        values.reserve(signature.results.size());
+        for (size_t index = 0; index < signature.results.size(); ++index) {
             RawValue rawValue;
-            if (!toRawValue(value, &rawValue)) {
-                unrootValues(callResults);
+            if (!fromWasmtimeRawValue(signature.results[index], rawSlots[index], &rawValue)) {
                 return InvocationResult::failure(WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED, "Raw export result type is unsupported.");
             }
             values.push_back(rawValue);
         }
-        unrootValues(callResults);
         return InvocationResult::success(std::move(values));
     }
 
@@ -698,6 +716,44 @@ namespace wasmline {
         default:
             return false;
         }
+    }
+
+    bool RawModuleSession::toWasmtimeRawValue(const RawValue& value, wasmtime_val_raw_t* result) {
+        if (!result) return false;
+        switch (value.type) {
+        case RawValue::Type::I32:
+            result->i32 = value.data.i32;
+            return true;
+        case RawValue::Type::I64:
+            result->i64 = value.data.i64;
+            return true;
+        case RawValue::Type::F32:
+            result->f32 = value.data.f32;
+            return true;
+        case RawValue::Type::F64:
+            result->f64 = value.data.f64;
+            return true;
+        }
+        return false;
+    }
+
+    bool RawModuleSession::fromWasmtimeRawValue(RawValue::Type type, const wasmtime_val_raw_t& value, RawValue* result) {
+        if (!result) return false;
+        switch (type) {
+        case RawValue::Type::I32:
+            *result = RawValue::fromI32(value.i32);
+            return true;
+        case RawValue::Type::I64:
+            *result = RawValue::fromI64(value.i64);
+            return true;
+        case RawValue::Type::F32:
+            *result = RawValue::fromF32(value.f32);
+            return true;
+        case RawValue::Type::F64:
+            *result = RawValue::fromF64(value.f64);
+            return true;
+        }
+        return false;
     }
 
     void RawModuleSession::adoptImportUser(void* callbackUser, RawImportUserFinalizer userFinalizer) noexcept {
