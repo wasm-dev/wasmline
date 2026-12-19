@@ -72,6 +72,13 @@ namespace wasmline {
             const char* errorMessage = nullptr;
         };
 
+        /** Resolves and caches an export for repeated prepared scalar calls. */
+        const PreparedExport* prepareExport(std::string_view exportName);
+
+        /** Invokes a prepared scalar export directly without heap allocations on the success path. */
+        bool invokePreparedScalar(const PreparedExport& prepared, wasmtime_val_raw_t* slots, size_t slotCount,
+                                  WasmlineErrorCode* outErrorCode);
+
     private:
         friend class RawSessionRegistry;
 

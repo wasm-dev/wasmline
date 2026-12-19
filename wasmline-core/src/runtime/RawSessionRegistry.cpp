@@ -170,6 +170,7 @@ namespace wasmline {
     }
 
     void RawSessionRegistry::release(const std::string& sessionKey) {
+        invalidatePreparedForOwner(sessionKey);
         std::shared_ptr<RawModuleSession> session;
         {
             std::lock_guard<std::mutex> creationLock(creationMutex_);
@@ -189,6 +190,184 @@ namespace wasmline {
             }
         }
         session.reset();
+    }
+
+    uint64_t RawSessionRegistry::allocatePreparedSlot(std::string ownerKey, std::shared_ptr<RawModuleSession> session,
+                                                      const RawModuleSession::PreparedExport* prepared) {
+        std::unique_lock<std::shared_mutex> lock(preparedMutex_);
+        uint32_t index = 0;
+        if (!freePreparedSlots_.empty()) {
+            index = freePreparedSlots_.back();
+            freePreparedSlots_.pop_back();
+        } else {
+            index = static_cast<uint32_t>(preparedSlots_.size());
+            preparedSlots_.emplace_back();
+        }
+        auto& slot = preparedSlots_[index];
+        if (slot.generation == 0) slot.generation = 1;
+        slot.active = true;
+        slot.ownerKey = std::move(ownerKey);
+        slot.session = std::move(session);
+        slot.prepared = prepared;
+        return (static_cast<uint64_t>(slot.generation) << 32) | static_cast<uint64_t>(index + 1);
+    }
+
+    void RawSessionRegistry::invalidatePreparedForOwner(const std::string& ownerKey) {
+        std::vector<std::shared_ptr<RawModuleSession>> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(preparedMutex_);
+            for (uint32_t index = 0; index < preparedSlots_.size(); ++index) {
+                auto& slot = preparedSlots_[index];
+                if (slot.active && slot.ownerKey == ownerKey) {
+                    slot.active = false;
+                    slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+                    slot.prepared = nullptr;
+                    slot.ownerKey.clear();
+                    retired.push_back(std::move(slot.session));
+                    freePreparedSlots_.push_back(index);
+                }
+            }
+        }
+        retired.clear();
+    }
+
+    void RawSessionRegistry::invalidatePreparedForSessions(const std::vector<std::shared_ptr<RawModuleSession>>& sessions) {
+        if (sessions.empty()) return;
+        std::vector<std::shared_ptr<RawModuleSession>> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(preparedMutex_);
+            for (uint32_t index = 0; index < preparedSlots_.size(); ++index) {
+                auto& slot = preparedSlots_[index];
+                if (!slot.active) continue;
+                bool matched = false;
+                for (const auto& target : sessions) {
+                    if (slot.session == target) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) {
+                    slot.active = false;
+                    slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+                    slot.prepared = nullptr;
+                    slot.ownerKey.clear();
+                    retired.push_back(std::move(slot.session));
+                    freePreparedSlots_.push_back(index);
+                }
+            }
+        }
+        retired.clear();
+    }
+
+    void RawSessionRegistry::invalidateAllPrepared() {
+        std::vector<std::shared_ptr<RawModuleSession>> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(preparedMutex_);
+            for (uint32_t index = 0; index < preparedSlots_.size(); ++index) {
+                auto& slot = preparedSlots_[index];
+                if (slot.active) {
+                    slot.active = false;
+                    slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+                    slot.prepared = nullptr;
+                    slot.ownerKey.clear();
+                    retired.push_back(std::move(slot.session));
+                    freePreparedSlots_.push_back(index);
+                }
+            }
+        }
+        retired.clear();
+    }
+
+    uint64_t RawSessionRegistry::prepareExport(const std::string& artifactKey, std::string_view exportName) {
+        const auto session = getOrCreate(artifactKey);
+        if (!session) return 0;
+        const auto* prepared = session->prepareExport(exportName);
+        if (!prepared) return 0;
+        return allocatePreparedSlot(artifactKey, session, prepared);
+    }
+
+    uint64_t RawSessionRegistry::prepareInstanceExport(const std::string& sessionKey, std::string_view exportName) {
+        const auto session = findExplicit(sessionKey);
+        if (!session) return 0;
+        const auto* prepared = session->prepareExport(exportName);
+        if (!prepared) return 0;
+        return allocatePreparedSlot(sessionKey, session, prepared);
+    }
+
+    void RawSessionRegistry::closePreparedExport(uint64_t handle) {
+        if (handle == 0) return;
+        const uint32_t generation = static_cast<uint32_t>(handle >> 32);
+        const uint32_t slotId = static_cast<uint32_t>(handle & 0xFFFFFFFFu);
+        if (slotId == 0) return;
+        const uint32_t index = slotId - 1;
+        std::shared_ptr<RawModuleSession> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(preparedMutex_);
+            if (index >= preparedSlots_.size()) return;
+            auto& slot = preparedSlots_[index];
+            if (!slot.active || slot.generation != generation) return;
+            slot.active = false;
+            slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+            slot.prepared = nullptr;
+            slot.ownerKey.clear();
+            retired = std::move(slot.session);
+            freePreparedSlots_.push_back(index);
+        }
+        retired.reset();
+    }
+
+    bool RawSessionRegistry::invokePreparedScalar(uint64_t handle, const RawValue::Type* expectedParams, size_t paramCount,
+                                                  const RawValue::Type* expectedResults, size_t resultCount, wasmtime_val_raw_t* slots,
+                                                  size_t slotCount, WasmlineErrorCode* outErrorCode) const {
+        if (handle == 0) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::SESSION_CLOSED;
+            return false;
+        }
+        const uint32_t generation = static_cast<uint32_t>(handle >> 32);
+        const uint32_t slotId = static_cast<uint32_t>(handle & 0xFFFFFFFFu);
+        if (slotId == 0) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::SESSION_CLOSED;
+            return false;
+        }
+        const uint32_t index = slotId - 1;
+        std::shared_ptr<RawModuleSession> session;
+        const RawModuleSession::PreparedExport* prepared = nullptr;
+        {
+            std::shared_lock<std::shared_mutex> lock(preparedMutex_);
+            if (index >= preparedSlots_.size()) {
+                if (outErrorCode) *outErrorCode = WasmlineErrorCode::SESSION_CLOSED;
+                return false;
+            }
+            const auto& slot = preparedSlots_[index];
+            if (!slot.active || slot.generation != generation || !slot.session || !slot.prepared) {
+                if (outErrorCode) *outErrorCode = WasmlineErrorCode::SESSION_CLOSED;
+                return false;
+            }
+            session = slot.session;
+            prepared = slot.prepared;
+        }
+        const auto& signature = prepared->signature;
+        if (signature.parameters.size() != paramCount) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::ARGUMENT_COUNT_MISMATCH;
+            return false;
+        }
+        for (size_t i = 0; i < paramCount; ++i) {
+            if (signature.parameters[i] != expectedParams[i]) {
+                if (outErrorCode) *outErrorCode = WasmlineErrorCode::ARGUMENT_TYPE_MISMATCH;
+                return false;
+            }
+        }
+        if (signature.results.size() != resultCount) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED;
+            return false;
+        }
+        for (size_t i = 0; i < resultCount; ++i) {
+            if (signature.results[i] != expectedResults[i]) {
+                if (outErrorCode) *outErrorCode = WasmlineErrorCode::RESULT_TYPE_UNSUPPORTED;
+                return false;
+            }
+        }
+        return session->invokePreparedScalar(*prepared, slots, slotCount, outErrorCode);
     }
 
     std::vector<std::shared_ptr<RawModuleSession>> RawSessionRegistry::detachArtifact(const std::string& artifactKey) {
@@ -219,10 +398,12 @@ namespace wasmline {
                 }
             }
         }
+        invalidatePreparedForSessions(detached);
         return detached;
     }
 
     std::vector<std::shared_ptr<RawModuleSession>> RawSessionRegistry::detachAll() {
+        invalidateAllPrepared();
         std::lock_guard<std::mutex> creationLock(creationMutex_);
         std::vector<std::shared_ptr<RawModuleSession>> detached;
         {

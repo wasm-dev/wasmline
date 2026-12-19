@@ -406,6 +406,249 @@ Java_crow_wasmline_JniWasmlineBindings_nativeInvokeRaw(JNIEnv *env, jclass thiz,
                            wasmline::TypedInvocationKind::RAW);
 }
 
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativePrepareRawExport(
+    JNIEnv *env, jclass thiz, jstring keyStr, jstring exportStr) {
+  if (!env || !keyStr || !exportStr)
+    return 0;
+  const JniUtf8String keyUtf8(env, keyStr);
+  if (env->ExceptionCheck())
+    return 0;
+  const JniUtf8String exportUtf8(env, exportStr);
+  if (env->ExceptionCheck())
+    return 0;
+  if (!keyUtf8.data() || !exportUtf8.data())
+    return 0;
+  return static_cast<jlong>(wasmline::Api::prepareRawExport(
+      std::string(keyUtf8.data(), keyUtf8.size()),
+      std::string_view(exportUtf8.data(), exportUtf8.size())));
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativePrepareRawInstanceExport(
+    JNIEnv *env, jclass thiz, jstring sessionKeyStr, jstring exportStr) {
+  if (!env || !sessionKeyStr || !exportStr)
+    return 0;
+  const JniUtf8String keyUtf8(env, sessionKeyStr);
+  if (env->ExceptionCheck())
+    return 0;
+  const JniUtf8String exportUtf8(env, exportStr);
+  if (env->ExceptionCheck())
+    return 0;
+  if (!keyUtf8.data() || !exportUtf8.data())
+    return 0;
+  return static_cast<jlong>(wasmline::Api::prepareRawInstanceExport(
+      std::string(keyUtf8.data(), keyUtf8.size()),
+      std::string_view(exportUtf8.data(), exportUtf8.size())));
+}
+
+JNIEXPORT void JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeClosePreparedRawExport(
+    JNIEnv *env, jclass thiz, jlong handle) {
+  (void)env;
+  (void)thiz;
+  wasmline::Api::closePreparedRawExport(static_cast<uint64_t>(handle));
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedI32I32ToI32(
+    JNIEnv *env, jclass thiz, jlong handle, jint a, jint b) {
+  (void)env;
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kParams[2] = {
+      wasmline::RawValue::Type::I32, wasmline::RawValue::Type::I32};
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I32};
+  wasmtime_val_raw_t slots[2];
+  slots[0].i32 = a;
+  slots[1].i32 = b;
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             kParams, 2, kResults, 1, slots, 2,
+                                             &errorCode)) {
+    return static_cast<jlong>(static_cast<uint32_t>(slots[0].i32));
+  }
+  return static_cast<jlong>(static_cast<uint64_t>(static_cast<uint32_t>(errorCode)) << 32);
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedI32ToI32(
+    JNIEnv *env, jclass thiz, jlong handle, jint a) {
+  (void)env;
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kParams[1] = {
+      wasmline::RawValue::Type::I32};
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I32};
+  wasmtime_val_raw_t slots[1];
+  slots[0].i32 = a;
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             kParams, 1, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    return static_cast<jlong>(static_cast<uint32_t>(slots[0].i32));
+  }
+  return static_cast<jlong>(static_cast<uint64_t>(static_cast<uint32_t>(errorCode)) << 32);
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedVoidToI32(
+    JNIEnv *env, jclass thiz, jlong handle) {
+  (void)env;
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I32};
+  wasmtime_val_raw_t slots[1];
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             nullptr, 0, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    return static_cast<jlong>(static_cast<uint32_t>(slots[0].i32));
+  }
+  return static_cast<jlong>(static_cast<uint64_t>(static_cast<uint32_t>(errorCode)) << 32);
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedVoidToF32(
+    JNIEnv *env, jclass thiz, jlong handle) {
+  (void)env;
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::F32};
+  wasmtime_val_raw_t slots[1];
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             nullptr, 0, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    uint32_t bits = 0;
+    memcpy(&bits, &slots[0].f32, sizeof(bits));
+    return static_cast<jlong>(bits);
+  }
+  return static_cast<jlong>(static_cast<uint64_t>(static_cast<uint32_t>(errorCode)) << 32);
+}
+
+JNIEXPORT jint JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedI32ToVoid(
+    JNIEnv *env, jclass thiz, jlong handle, jint a) {
+  (void)env;
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kParams[1] = {
+      wasmline::RawValue::Type::I32};
+  wasmtime_val_raw_t slots[1];
+  slots[0].i32 = a;
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             kParams, 1, nullptr, 0, slots, 1,
+                                             &errorCode)) {
+    return 0;
+  }
+  return static_cast<jint>(errorCode);
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedI64ToI64(
+    JNIEnv *env, jclass thiz, jlong handle, jlong a, jintArray errorOut) {
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kParams[1] = {
+      wasmline::RawValue::Type::I64};
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I64};
+  wasmtime_val_raw_t slots[1];
+  slots[0].i64 = a;
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             kParams, 1, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    if (errorOut && env) {
+      jint ok = 0;
+      env->SetIntArrayRegion(errorOut, 0, 1, &ok);
+    }
+    return slots[0].i64;
+  }
+  if (errorOut && env) {
+    jint code = static_cast<jint>(errorCode);
+    env->SetIntArrayRegion(errorOut, 0, 1, &code);
+  }
+  return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedI64I64ToI64(
+    JNIEnv *env, jclass thiz, jlong handle, jlong a, jlong b,
+    jintArray errorOut) {
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kParams[2] = {
+      wasmline::RawValue::Type::I64, wasmline::RawValue::Type::I64};
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I64};
+  wasmtime_val_raw_t slots[2];
+  slots[0].i64 = a;
+  slots[1].i64 = b;
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             kParams, 2, kResults, 1, slots, 2,
+                                             &errorCode)) {
+    if (errorOut && env) {
+      jint ok = 0;
+      env->SetIntArrayRegion(errorOut, 0, 1, &ok);
+    }
+    return slots[0].i64;
+  }
+  if (errorOut && env) {
+    jint code = static_cast<jint>(errorCode);
+    env->SetIntArrayRegion(errorOut, 0, 1, &code);
+  }
+  return 0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedVoidToI64(
+    JNIEnv *env, jclass thiz, jlong handle, jintArray errorOut) {
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::I64};
+  wasmtime_val_raw_t slots[1];
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             nullptr, 0, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    if (errorOut && env) {
+      jint ok = 0;
+      env->SetIntArrayRegion(errorOut, 0, 1, &ok);
+    }
+    return slots[0].i64;
+  }
+  if (errorOut && env) {
+    jint code = static_cast<jint>(errorCode);
+    env->SetIntArrayRegion(errorOut, 0, 1, &code);
+  }
+  return 0;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokePreparedVoidToF64(
+    JNIEnv *env, jclass thiz, jlong handle, jintArray errorOut) {
+  (void)thiz;
+  static constexpr wasmline::RawValue::Type kResults[1] = {
+      wasmline::RawValue::Type::F64};
+  wasmtime_val_raw_t slots[1];
+  wasmline::WasmlineErrorCode errorCode = wasmline::WasmlineErrorCode::SESSION_CLOSED;
+  if (wasmline::Api::invokePreparedRawScalar(static_cast<uint64_t>(handle),
+                                             nullptr, 0, kResults, 1, slots, 1,
+                                             &errorCode)) {
+    if (errorOut && env) {
+      jint ok = 0;
+      env->SetIntArrayRegion(errorOut, 0, 1, &ok);
+    }
+    return slots[0].f64;
+  }
+  if (errorOut && env) {
+    jint code = static_cast<jint>(errorCode);
+    env->SetIntArrayRegion(errorOut, 0, 1, &code);
+  }
+  return 0.0;
+}
+
 JNIEXPORT jbyteArray JNICALL
 Java_crow_wasmline_JniWasmlineBindings_nativeCoreModuleExports(JNIEnv *env,
                                                                jclass thiz,

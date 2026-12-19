@@ -65,6 +65,20 @@ namespace wasmline {
         /** Invokes an export on an implicit raw session. */
         InvocationResult invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments);
 
+        /** Prepares a raw export handle on an implicit raw session. */
+        uint64_t prepareRawExport(const std::string& key, std::string_view exportName);
+
+        /** Prepares a raw export handle on an explicit raw session. */
+        uint64_t prepareRawInstanceExport(const std::string& sessionKey, std::string_view exportName);
+
+        /** Closes a prepared raw export handle. */
+        void closePreparedRawExport(uint64_t handle);
+
+        /** Invokes a prepared scalar raw export without heap allocations on the success path. */
+        bool invokePreparedRawScalar(uint64_t handle, const RawValue::Type* expectedParams, size_t paramCount,
+                                     const RawValue::Type* expectedResults, size_t resultCount, wasmtime_val_raw_t* slots, size_t slotCount,
+                                     WasmlineErrorCode* outErrorCode);
+
         /** Returns reflected Core Wasm exports. */
         std::vector<RawExportDefinition> describeRawModule(const std::string& artifactKey);
 

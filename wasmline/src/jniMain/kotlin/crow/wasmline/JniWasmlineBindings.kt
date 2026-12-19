@@ -40,6 +40,42 @@ internal object JniWasmlineBindings {
     private external fun nativeInvokeRaw(key: String, exportName: String, arguments: ByteArray): ByteArray?
 
     @JvmStatic
+    private external fun nativePrepareRawExport(key: String, exportName: String): Long
+
+    @JvmStatic
+    private external fun nativePrepareRawInstanceExport(sessionKey: String, exportName: String): Long
+
+    @JvmStatic
+    private external fun nativeClosePreparedRawExport(handle: Long)
+
+    @JvmStatic
+    private external fun nativeInvokePreparedI32I32ToI32(handle: Long, a: Int, b: Int): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedI32ToI32(handle: Long, a: Int): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedVoidToI32(handle: Long): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedVoidToF32(handle: Long): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedI32ToVoid(handle: Long, a: Int): Int
+
+    @JvmStatic
+    private external fun nativeInvokePreparedI64ToI64(handle: Long, a: Long, errorOut: IntArray): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedI64I64ToI64(handle: Long, a: Long, b: Long, errorOut: IntArray): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedVoidToI64(handle: Long, errorOut: IntArray): Long
+
+    @JvmStatic
+    private external fun nativeInvokePreparedVoidToF64(handle: Long, errorOut: IntArray): Double
+
+    @JvmStatic
     private external fun nativeCoreModuleExports(key: String): ByteArray?
 
     @JvmStatic
@@ -149,6 +185,31 @@ internal object JniWasmlineBindings {
     fun invokeInbound(key: String, action: String, input: ByteArray): ByteArray = nativeInvokeInbound(key, action, input)
 
     fun invokeRaw(key: String, exportName: String, arguments: ByteArray): ByteArray? = nativeInvokeRaw(key, exportName, arguments)
+
+    fun prepareRawExport(key: String, exportName: String): Long = nativePrepareRawExport(key, exportName)
+
+    fun prepareRawInstanceExport(sessionKey: String, exportName: String): Long = nativePrepareRawInstanceExport(sessionKey, exportName)
+
+    fun closePreparedRawExport(handle: Long) = nativeClosePreparedRawExport(handle)
+
+    fun invokePreparedI32I32ToI32(handle: Long, a: Int, b: Int): Long = nativeInvokePreparedI32I32ToI32(handle, a, b)
+
+    fun invokePreparedI32ToI32(handle: Long, a: Int): Long = nativeInvokePreparedI32ToI32(handle, a)
+
+    fun invokePreparedVoidToI32(handle: Long): Long = nativeInvokePreparedVoidToI32(handle)
+
+    fun invokePreparedVoidToF32(handle: Long): Long = nativeInvokePreparedVoidToF32(handle)
+
+    fun invokePreparedI32ToVoid(handle: Long, a: Int): Int = nativeInvokePreparedI32ToVoid(handle, a)
+
+    fun invokePreparedI64ToI64(handle: Long, a: Long, errorOut: IntArray): Long = nativeInvokePreparedI64ToI64(handle, a, errorOut)
+
+    fun invokePreparedI64I64ToI64(handle: Long, a: Long, b: Long, errorOut: IntArray): Long =
+        nativeInvokePreparedI64I64ToI64(handle, a, b, errorOut)
+
+    fun invokePreparedVoidToI64(handle: Long, errorOut: IntArray): Long = nativeInvokePreparedVoidToI64(handle, errorOut)
+
+    fun invokePreparedVoidToF64(handle: Long, errorOut: IntArray): Double = nativeInvokePreparedVoidToF64(handle, errorOut)
 
     fun coreModuleExports(key: String): ByteArray? = nativeCoreModuleExports(key)
 

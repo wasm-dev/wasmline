@@ -198,6 +198,25 @@ namespace wasmline {
         return rawSessions_.invoke(key, exportName, arguments);
     }
 
+    uint64_t NativeRuntime::prepareRawExport(const std::string& key, std::string_view exportName) {
+        return rawSessions_.prepareExport(key, exportName);
+    }
+
+    uint64_t NativeRuntime::prepareRawInstanceExport(const std::string& sessionKey, std::string_view exportName) {
+        return rawSessions_.prepareInstanceExport(sessionKey, exportName);
+    }
+
+    void NativeRuntime::closePreparedRawExport(uint64_t handle) {
+        rawSessions_.closePreparedExport(handle);
+    }
+
+    bool NativeRuntime::invokePreparedRawScalar(uint64_t handle, const RawValue::Type* expectedParams, size_t paramCount,
+                                                const RawValue::Type* expectedResults, size_t resultCount, wasmtime_val_raw_t* slots,
+                                                size_t slotCount, WasmlineErrorCode* outErrorCode) {
+        return rawSessions_.invokePreparedScalar(handle, expectedParams, paramCount, expectedResults, resultCount, slots, slotCount,
+                                                 outErrorCode);
+    }
+
     std::vector<RawExportDefinition> NativeRuntime::describeRawModule(const std::string& artifactKey) {
         std::shared_lock<std::shared_mutex> lock(lifecycleMutex_);
         return RawModuleSession::describe(Module::getInstance().get(artifactKey));

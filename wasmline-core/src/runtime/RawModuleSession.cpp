@@ -416,6 +416,62 @@ namespace wasmline {
         return inserted->second;
     }
 
+    const RawModuleSession::PreparedExport* RawModuleSession::prepareExport(std::string_view exportName) {
+        std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock() || !initialized_ || importCallbackActive_ || exportName.empty()) {
+            return nullptr;
+        }
+        const PreparedExport& prepared = findOrCacheExport(exportName);
+        return prepared.valid ? &prepared : nullptr;
+    }
+
+    bool RawModuleSession::invokePreparedScalar(const PreparedExport& prepared, wasmtime_val_raw_t* slots, size_t slotCount,
+                                                WasmlineErrorCode* outErrorCode) {
+        std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::CONCURRENT_ACCESS;
+            return false;
+        }
+        if (!initialized_) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::SESSION_CLOSED;
+            return false;
+        }
+        if (importCallbackActive_) {
+            if (outErrorCode) *outErrorCode = WasmlineErrorCode::REENTRANT_CALL;
+            return false;
+        }
+        wasm_trap_t* trap = nullptr;
+        wasmtime_error_t* callError =
+            wasmtime_func_call_unchecked(context_, &prepared.func, slotCount > 0 ? slots : nullptr, slotCount, &trap);
+        if (callError) {
+            const std::string message = wasmtime::errorMessage(callError);
+            wasmtime_error_delete(callError);
+            if (!lastImportFailure_.isSuccess()) {
+                if (outErrorCode) *outErrorCode = lastImportFailure_.errorCode();
+                lastImportFailure_ = InvocationResult::success();
+                return false;
+            }
+            if (outErrorCode) {
+                *outErrorCode = isConcurrentTrapMessage(message) ? WasmlineErrorCode::CONCURRENT_ACCESS : WasmlineErrorCode::WASM_TRAP;
+            }
+            return false;
+        }
+        if (trap) {
+            const std::string message = wasmtime::trapMessage(trap);
+            wasm_trap_delete(trap);
+            if (!lastImportFailure_.isSuccess()) {
+                if (outErrorCode) *outErrorCode = lastImportFailure_.errorCode();
+                lastImportFailure_ = InvocationResult::success();
+                return false;
+            }
+            if (outErrorCode) {
+                *outErrorCode = isConcurrentTrapMessage(message) ? WasmlineErrorCode::CONCURRENT_ACCESS : WasmlineErrorCode::WASM_TRAP;
+            }
+            return false;
+        }
+        return true;
+    }
+
     InvocationResult RawModuleSession::invoke(std::string_view exportName, const std::vector<RawValue>& arguments) {
         std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
         if (!lock.owns_lock()) {

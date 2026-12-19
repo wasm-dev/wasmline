@@ -20,6 +20,7 @@
 #include "wasmline/runtime/ArtifactLoadResult.h"
 #include "wasmline/runtime/ComponentResourceDrop.h"
 #include "wasmline/runtime/WasmlineArtifactFormat.h"
+#include <wasmtime.h>
 
 namespace wasmline {
     class ComponentHostHandler;
@@ -66,6 +67,20 @@ namespace wasmline {
 
         /** Invokes a Core Wasm export with raw values. */
         static InvocationResult invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments);
+
+        /** Prepares a raw export handle on an implicit raw session. */
+        static uint64_t prepareRawExport(const std::string& key, std::string_view exportName);
+
+        /** Prepares a raw export handle on an explicit raw session. */
+        static uint64_t prepareRawInstanceExport(const std::string& sessionKey, std::string_view exportName);
+
+        /** Closes a prepared raw export handle. */
+        static void closePreparedRawExport(uint64_t handle);
+
+        /** Invokes a prepared scalar raw export without heap allocations on the success path. */
+        static bool invokePreparedRawScalar(uint64_t handle, const RawValue::Type* expectedParams, size_t paramCount,
+                                            const RawValue::Type* expectedResults, size_t resultCount, wasmtime_val_raw_t* slots,
+                                            size_t slotCount, WasmlineErrorCode* outErrorCode);
 
         /** Returns the reflected exports of a cached Core Wasm artifact. */
         static std::vector<RawExportDefinition> describeRawModule(const std::string& artifactKey);

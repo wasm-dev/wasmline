@@ -72,6 +72,25 @@ namespace wasmline {
         return NativeRuntime::instance().invokeRaw(key, exportName, arguments);
     }
 
+    uint64_t Api::prepareRawExport(const std::string& key, std::string_view exportName) {
+        return NativeRuntime::instance().prepareRawExport(key, exportName);
+    }
+
+    uint64_t Api::prepareRawInstanceExport(const std::string& sessionKey, std::string_view exportName) {
+        return NativeRuntime::instance().prepareRawInstanceExport(sessionKey, exportName);
+    }
+
+    void Api::closePreparedRawExport(uint64_t handle) {
+        NativeRuntime::instance().closePreparedRawExport(handle);
+    }
+
+    bool Api::invokePreparedRawScalar(uint64_t handle, const RawValue::Type* expectedParams, size_t paramCount,
+                                      const RawValue::Type* expectedResults, size_t resultCount, wasmtime_val_raw_t* slots,
+                                      size_t slotCount, WasmlineErrorCode* outErrorCode) {
+        return NativeRuntime::instance().invokePreparedRawScalar(handle, expectedParams, paramCount, expectedResults, resultCount, slots,
+                                                                 slotCount, outErrorCode);
+    }
+
     std::vector<RawExportDefinition> Api::describeRawModule(const std::string& artifactKey) {
         return NativeRuntime::instance().describeRawModule(artifactKey);
     }

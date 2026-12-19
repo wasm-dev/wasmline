@@ -240,6 +240,21 @@ object WasmlineInvocationBenchmark {
                     check(response != null) { "Direct JNI raw invocation returned no response." }
                 },
             )
+            val preparedHandle = JniWasmlineBindings.prepareRawExport(DIRECT_JNI_KEY, "add")
+            check(preparedHandle != 0L) { "Failed to prepare raw export 'add'." }
+            try {
+                benchmarkPreparedI32I32ToI32(
+                    name = "raw_export_prepared_scalar",
+                    handle = preparedHandle,
+                    a = 2,
+                    b = 3,
+                    expected = 5,
+                    warmup = warmup,
+                    iterations = iterations,
+                )
+            } finally {
+                JniWasmlineBindings.closePreparedRawExport(preparedHandle)
+            }
             benchmarkOperation(
                 name = "raw_export_kotlin_encode",
                 payloadBytes = encodedArguments.size,
@@ -496,6 +511,32 @@ object WasmlineInvocationBenchmark {
         }
         val allocatedAfter = allocatedBytes()
         printBenchmarkRecord(name, payloadBytes, codecPasses, iterations, samples, allocatedBefore, allocatedAfter)
+    }
+
+    private fun benchmarkPreparedI32I32ToI32(
+        name: String,
+        handle: Long,
+        a: Int,
+        b: Int,
+        expected: Int,
+        warmup: Int,
+        iterations: Int,
+    ) {
+        val expectedPacked = expected.toLong() and 0xFFFFFFFFL
+        repeat(warmup) {
+            val packed = JniWasmlineBindings.invokePreparedI32I32ToI32(handle, a, b)
+            check(packed == expectedPacked) { "Prepared raw invocation failed during warmup: packed=$packed" }
+        }
+        val samples = LongArray(iterations)
+        val allocatedBefore = allocatedBytes()
+        repeat(iterations) { index ->
+            val start = System.nanoTime()
+            val packed = JniWasmlineBindings.invokePreparedI32I32ToI32(handle, a, b)
+            check(packed == expectedPacked) { "Prepared raw invocation failed: packed=$packed" }
+            samples[index] = System.nanoTime() - start
+        }
+        val allocatedAfter = allocatedBytes()
+        printBenchmarkRecord(name, 8, 0, iterations, samples, allocatedBefore, allocatedAfter)
     }
 
     private fun benchmarkJniBoundaryLong(name: String, warmup: Int, iterations: Int) {
