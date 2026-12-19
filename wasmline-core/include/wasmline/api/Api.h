@@ -65,6 +65,15 @@ namespace wasmline {
         /** Invokes the Core Wasmline entry point and returns its encoded result. */
         static std::string invokeInbound(const std::string& key, const char* action, size_t actionLen, const char* data, size_t dataLen);
 
+        /** Acquires a native handle for a Core Wasmline Service session. */
+        static uint64_t acquireServiceSessionHandle(const std::string& key);
+
+        /** Releases a native handle for a Core Wasmline Service session. */
+        static void releaseServiceSessionHandle(uint64_t handle);
+
+        /** Invokes the Core Wasmline entry point via a native session handle. */
+        static std::string invokeInboundByHandle(uint64_t handle, const char* action, size_t actionLen, const char* data, size_t dataLen);
+
         /** Invokes a Core Wasm export with raw values. */
         static InvocationResult invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments);
 
@@ -113,6 +122,16 @@ namespace wasmline {
         /** Invokes a Component Model export with component values. */
         static InvocationResult invokeComponent(const std::string& key, std::string_view exportName,
                                                 const std::vector<ComponentValue>& arguments);
+
+        /** Acquires a native handle for an implicit Component session. */
+        static uint64_t acquireComponentSessionHandle(const std::string& key);
+
+        /** Releases a native handle for an implicit Component session. */
+        static void releaseComponentSessionHandle(uint64_t handle);
+
+        /** Invokes a Component Model export via a native session handle. */
+        static InvocationResult invokeComponentByHandle(uint64_t handle, std::string_view exportName,
+                                                        const std::vector<ComponentValue>& arguments);
 
         /** Creates one isolated Component instance from a cached compiled artifact. */
         static bool instantiateComponent(const std::string& artifactKey, const std::string& instanceKey,

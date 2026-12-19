@@ -62,6 +62,15 @@ namespace wasmline {
         /** Invokes the Core Wasmline Service entry point. */
         std::string invokeInbound(const std::string& key, const char* action, size_t actionLen, const char* data, size_t dataLen);
 
+        /** Acquires a native handle for a Core Wasmline Service session. */
+        uint64_t acquireServiceSessionHandle(const std::string& key);
+
+        /** Releases a native handle for a Core Wasmline Service session. */
+        void releaseServiceSessionHandle(uint64_t handle);
+
+        /** Invokes the Core Wasmline Service entry point via a native session handle. */
+        std::string invokeInboundByHandle(uint64_t handle, const char* action, size_t actionLen, const char* data, size_t dataLen);
+
         /** Invokes an export on an implicit raw session. */
         InvocationResult invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments);
 
@@ -109,6 +118,16 @@ namespace wasmline {
 
         /** Invokes an export on an implicit Component session. */
         InvocationResult invokeComponent(const std::string& key, std::string_view exportName, const std::vector<ComponentValue>& arguments);
+
+        /** Acquires a native handle for an implicit Component session. */
+        uint64_t acquireComponentSessionHandle(const std::string& key);
+
+        /** Releases a native handle for an implicit Component session. */
+        void releaseComponentSessionHandle(uint64_t handle);
+
+        /** Invokes an export on an implicit Component session via its native handle. */
+        InvocationResult invokeComponentByHandle(uint64_t handle, std::string_view exportName,
+                                                 const std::vector<ComponentValue>& arguments);
 
         /** Instantiates one explicit Component session. */
         bool instantiateComponent(const std::string& artifactKey, const std::string& instanceKey,

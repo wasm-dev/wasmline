@@ -68,6 +68,18 @@ namespace wasmline {
         return NativeRuntime::instance().invokeInbound(key, action, actionLen, data, dataLen);
     }
 
+    uint64_t Api::acquireServiceSessionHandle(const std::string& key) {
+        return NativeRuntime::instance().acquireServiceSessionHandle(key);
+    }
+
+    void Api::releaseServiceSessionHandle(uint64_t handle) {
+        NativeRuntime::instance().releaseServiceSessionHandle(handle);
+    }
+
+    std::string Api::invokeInboundByHandle(uint64_t handle, const char* action, size_t actionLen, const char* data, size_t dataLen) {
+        return NativeRuntime::instance().invokeInboundByHandle(handle, action, actionLen, data, dataLen);
+    }
+
     InvocationResult Api::invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments) {
         return NativeRuntime::instance().invokeRaw(key, exportName, arguments);
     }
@@ -131,6 +143,19 @@ namespace wasmline {
     InvocationResult Api::invokeComponent(const std::string& key, std::string_view exportName,
                                           const std::vector<ComponentValue>& arguments) {
         return NativeRuntime::instance().invokeComponent(key, exportName, arguments);
+    }
+
+    uint64_t Api::acquireComponentSessionHandle(const std::string& key) {
+        return NativeRuntime::instance().acquireComponentSessionHandle(key);
+    }
+
+    void Api::releaseComponentSessionHandle(uint64_t handle) {
+        NativeRuntime::instance().releaseComponentSessionHandle(handle);
+    }
+
+    InvocationResult Api::invokeComponentByHandle(uint64_t handle, std::string_view exportName,
+                                                  const std::vector<ComponentValue>& arguments) {
+        return NativeRuntime::instance().invokeComponentByHandle(handle, exportName, arguments);
     }
 
     bool Api::instantiateComponent(const std::string& artifactKey, const std::string& instanceKey,

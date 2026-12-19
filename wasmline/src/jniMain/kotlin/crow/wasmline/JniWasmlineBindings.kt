@@ -34,6 +34,15 @@ internal object JniWasmlineBindings {
     private external fun nativeSetComponentHostHandler(key: String, dispatcher: WasmlineComponentHostDispatcher): Boolean
 
     @JvmStatic
+    private external fun nativeAcquireServiceSessionHandle(key: String): Long
+
+    @JvmStatic
+    private external fun nativeReleaseServiceSessionHandle(handle: Long)
+
+    @JvmStatic
+    private external fun nativeInvokeInboundByHandle(handle: Long, action: String, protobufBytes: ByteArray): ByteArray
+
+    @JvmStatic
     private external fun nativeInvokeInbound(key: String, action: String, protobufBytes: ByteArray): ByteArray
 
     @JvmStatic
@@ -118,6 +127,15 @@ internal object JniWasmlineBindings {
     private external fun nativeCoreMemoryGrow(sessionKey: String, deltaPages: Long): ByteArray?
 
     @JvmStatic
+    private external fun nativeAcquireComponentSessionHandle(key: String): Long
+
+    @JvmStatic
+    private external fun nativeReleaseComponentSessionHandle(handle: Long)
+
+    @JvmStatic
+    private external fun nativeInvokeComponentByHandle(handle: Long, exportName: String, arguments: ByteArray): ByteArray?
+
+    @JvmStatic
     private external fun nativeInvokeComponent(key: String, exportName: String, arguments: ByteArray): ByteArray?
 
     @JvmStatic
@@ -182,6 +200,12 @@ internal object JniWasmlineBindings {
     fun setComponentHostHandler(key: String, dispatcher: WasmlineComponentHostDispatcher): Boolean =
         nativeSetComponentHostHandler(key, dispatcher)
 
+    fun acquireServiceSessionHandle(key: String): Long = nativeAcquireServiceSessionHandle(key)
+
+    fun releaseServiceSessionHandle(handle: Long) = nativeReleaseServiceSessionHandle(handle)
+
+    fun invokeInboundByHandle(handle: Long, action: String, input: ByteArray): ByteArray = nativeInvokeInboundByHandle(handle, action, input)
+
     fun invokeInbound(key: String, action: String, input: ByteArray): ByteArray = nativeInvokeInbound(key, action, input)
 
     fun invokeRaw(key: String, exportName: String, arguments: ByteArray): ByteArray? = nativeInvokeRaw(key, exportName, arguments)
@@ -240,6 +264,13 @@ internal object JniWasmlineBindings {
         nativeCoreMemoryWriteFrom(sessionKey, source, sourceOffset, destinationOffset, length)
 
     fun coreMemoryGrow(sessionKey: String, deltaPages: Long): ByteArray? = nativeCoreMemoryGrow(sessionKey, deltaPages)
+
+    fun acquireComponentSessionHandle(key: String): Long = nativeAcquireComponentSessionHandle(key)
+
+    fun releaseComponentSessionHandle(handle: Long) = nativeReleaseComponentSessionHandle(handle)
+
+    fun invokeComponentByHandle(handle: Long, exportName: String, arguments: ByteArray): ByteArray? =
+        nativeInvokeComponentByHandle(handle, exportName, arguments)
 
     fun invokeComponent(key: String, exportName: String, arguments: ByteArray): ByteArray? =
         nativeInvokeComponent(key, exportName, arguments)

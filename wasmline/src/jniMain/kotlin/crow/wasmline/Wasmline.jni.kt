@@ -25,6 +25,10 @@ actual class Wasmline internal actual constructor(
 ) {
     private val lifecycle = WasmlineHandleState(this)
     private val preparedRawExports = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var serviceSessionHandle: Long = 0L
+    @Volatile
+    private var componentSessionHandle: Long = 0L
 
     internal actual val hostServiceRegistry: WasmlineHostServiceRegistry = WasmlineHostServiceRegistry()
     internal actual val componentModuleState: WasmlineComponentModuleState = WasmlineComponentModuleState(this)
@@ -48,8 +52,18 @@ actual class Wasmline internal actual constructor(
         }
     }
 
-    internal actual fun call(action: String, inputBytes: ByteArray): ByteArray =
-        JniWasmlineBindings.invokeInbound(moduleKey, action, inputBytes)
+    internal actual fun call(action: String, inputBytes: ByteArray): ByteArray {
+        val handle = serviceSessionHandle.takeIf { it != 0L } ?: run {
+            val acquired = JniWasmlineBindings.acquireServiceSessionHandle(moduleKey)
+            if (acquired != 0L) serviceSessionHandle = acquired
+            acquired
+        }
+        return if (handle != 0L) {
+            JniWasmlineBindings.invokeInboundByHandle(handle, action, inputBytes)
+        } else {
+            JniWasmlineBindings.invokeInbound(moduleKey, action, inputBytes)
+        }
+    }
 
     internal actual fun invokeRawCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> =
         decodeNativeCarrier(JniWasmlineBindings.invokeRaw(moduleKey, exportName, arguments))
@@ -100,8 +114,19 @@ actual class Wasmline internal actual constructor(
 
     actual fun asCoreWasmModule(): WasmlineCallResult<CoreWasmModule> = lifecycle.coreModule()
 
-    internal actual fun invokeComponentCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> =
-        decodeNativeCarrier(JniWasmlineBindings.invokeComponent(moduleKey, exportName, arguments))
+    internal actual fun invokeComponentCarrier(exportName: String, arguments: ByteArray): WasmlineCallResult<ByteArray> {
+        val handle = componentSessionHandle.takeIf { it != 0L } ?: run {
+            val acquired = JniWasmlineBindings.acquireComponentSessionHandle(moduleKey)
+            if (acquired != 0L) componentSessionHandle = acquired
+            acquired
+        }
+        val carrier = if (handle != 0L) {
+            JniWasmlineBindings.invokeComponentByHandle(handle, exportName, arguments)
+        } else {
+            JniWasmlineBindings.invokeComponent(moduleKey, exportName, arguments)
+        }
+        return decodeNativeCarrier(carrier)
+    }
 
     internal actual fun instantiateComponentInstance(instanceKey: String, dispatcher: WasmlineComponentHostDispatcher): Boolean =
         JniWasmlineBindings.instantiateComponent(moduleKey, instanceKey, dispatcher)
@@ -136,6 +161,14 @@ actual class Wasmline internal actual constructor(
 
     actual fun close() {
         if (!lifecycle.beginClose()) return
+        serviceSessionHandle.takeIf { it != 0L }?.let {
+            serviceSessionHandle = 0L
+            JniWasmlineBindings.releaseServiceSessionHandle(it)
+        }
+        componentSessionHandle.takeIf { it != 0L }?.let {
+            componentSessionHandle = 0L
+            JniWasmlineBindings.releaseComponentSessionHandle(it)
+        }
         for (handle in preparedRawExports.values) {
             JniWasmlineBindings.closePreparedRawExport(handle)
         }

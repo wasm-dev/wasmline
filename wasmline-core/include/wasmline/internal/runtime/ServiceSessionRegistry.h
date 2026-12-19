@@ -34,6 +34,15 @@ namespace wasmline {
         /** Returns a retained session or creates it from a loaded artifact. */
         std::shared_ptr<Session> getOrCreate(const std::string& artifactKey);
 
+        /** Acquires a generation-tagged handle for the artifact's service session. */
+        uint64_t acquireHandle(const std::string& artifactKey);
+
+        /** Releases a previously acquired service session handle. */
+        void releaseHandle(uint64_t handle);
+
+        /** Resolves a service session by its native handle. */
+        std::shared_ptr<Session> findByHandle(uint64_t handle) const;
+
         /** Installs an outbound handler on the artifact session. */
         bool setOutboundHandler(const std::string& artifactKey, std::unique_ptr<OutboundHandler> handler);
 
@@ -57,12 +66,23 @@ namespace wasmline {
             std::thread::id owner;
         };
 
+        struct HandleSlot {
+            uint32_t generation = 1;
+            bool active = false;
+            std::shared_ptr<Session> session;
+        };
+
+        void invalidateHandlesForSessions(const std::vector<std::shared_ptr<Session>>& sessions);
+        void invalidateAllHandles();
         void discardPending(const std::string& artifactKey, const std::shared_ptr<Session>& session);
         std::shared_ptr<Session> find(const std::string& artifactKey) const;
 
         std::shared_mutex& lifecycleMutex_;
         std::mutex creationMutex_;
         mutable std::shared_mutex mutex_;
+        mutable std::shared_mutex handleMutex_;
+        std::vector<HandleSlot> handleSlots_;
+        std::vector<uint32_t> freeHandleSlots_;
         std::unordered_map<std::string, std::shared_ptr<Session>> sessions_;
         /** Sessions whose guest initialization is still running; never callable. */
         std::unordered_map<std::string, SessionPending> pendingSessions_;

@@ -254,6 +254,69 @@ Java_crow_wasmline_JniWasmlineBindings_nativeReleaseModule(JNIEnv *env,
   wasmline::Api::releaseModule(key);
 }
 
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeAcquireServiceSessionHandle(
+    JNIEnv *env, jclass thiz, jstring keyStr) {
+  (void)thiz;
+  if (!env || !keyStr)
+    return 0;
+  const JniUtf8String keyUtf8(env, keyStr);
+  if (env->ExceptionCheck() || !keyUtf8.data())
+    return 0;
+  return static_cast<jlong>(wasmline::Api::acquireServiceSessionHandle(
+      std::string(keyUtf8.data(), keyUtf8.size())));
+}
+
+JNIEXPORT void JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeReleaseServiceSessionHandle(
+    JNIEnv *env, jclass thiz, jlong handle) {
+  (void)env;
+  (void)thiz;
+  wasmline::Api::releaseServiceSessionHandle(static_cast<uint64_t>(handle));
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokeInboundByHandle(
+    JNIEnv *env, jclass thiz, jlong handle, jstring actionStr,
+    jbyteArray inputBytes) {
+  (void)thiz;
+  if (!env)
+    return nullptr;
+  if (!actionStr || !inputBytes) {
+    return transportFailure(env,
+                            "JNI inbound invocation received a null input.");
+  }
+  const JniUtf8String actionUtf8(env, actionStr);
+  if (env->ExceptionCheck())
+    return nullptr;
+  if (!actionUtf8.data()) {
+    return transportFailure(env,
+                            "JNI inbound invocation received an invalid action.");
+  }
+  const jsize len = env->GetArrayLength(inputBytes);
+  std::string input;
+  if (len > 0) {
+    input.resize(static_cast<size_t>(len));
+    env->GetByteArrayRegion(inputBytes, 0, len,
+                            reinterpret_cast<jbyte *>(input.data()));
+    if (env->ExceptionCheck())
+      return nullptr;
+  }
+  const std::string response = wasmline::Api::invokeInboundByHandle(
+      static_cast<uint64_t>(handle), actionUtf8.data(), actionUtf8.size(),
+      input.data(), input.size());
+  jbyteArray result = env->NewByteArray(static_cast<jsize>(response.size()));
+  if (!result || env->ExceptionCheck())
+    return nullptr;
+  if (!response.empty()) {
+    env->SetByteArrayRegion(result, 0, static_cast<jsize>(response.size()),
+                            reinterpret_cast<const jbyte *>(response.data()));
+    if (env->ExceptionCheck())
+      return nullptr;
+  }
+  return result;
+}
+
 JNIEXPORT jbyteArray JNICALL
 Java_crow_wasmline_JniWasmlineBindings_nativeInvokeInbound(
     JNIEnv *env, jclass thiz, jstring keyStr, jstring actionStr,
@@ -925,6 +988,79 @@ Java_crow_wasmline_JniWasmlineBindings_nativeCoreMemoryGrow(
     JNIEnv *env, jclass thiz, jstring sessionKeyStr, jlong deltaPages) {
   return coreMemoryScalarCarrier(env, sessionKeyStr, JNI_FALSE, deltaPages,
                                  true);
+}
+
+JNIEXPORT jlong JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeAcquireComponentSessionHandle(
+    JNIEnv *env, jclass thiz, jstring keyStr) {
+  (void)thiz;
+  if (!env || !keyStr)
+    return 0;
+  const JniUtf8String keyUtf8(env, keyStr);
+  if (env->ExceptionCheck() || !keyUtf8.data())
+    return 0;
+  return static_cast<jlong>(wasmline::Api::acquireComponentSessionHandle(
+      std::string(keyUtf8.data(), keyUtf8.size())));
+}
+
+JNIEXPORT void JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeReleaseComponentSessionHandle(
+    JNIEnv *env, jclass thiz, jlong handle) {
+  (void)env;
+  (void)thiz;
+  wasmline::Api::releaseComponentSessionHandle(static_cast<uint64_t>(handle));
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_crow_wasmline_JniWasmlineBindings_nativeInvokeComponentByHandle(
+    JNIEnv *env, jclass thiz, jlong handle, jstring exportStr,
+    jbyteArray inputBytes) {
+  (void)thiz;
+  if (!env || !exportStr || !inputBytes)
+    return nullptr;
+  const JniUtf8String exportUtf8(env, exportStr);
+  if (env->ExceptionCheck() || !exportUtf8.data())
+    return nullptr;
+  const jsize len = env->GetArrayLength(inputBytes);
+  std::string input;
+  if (len > 0) {
+    input.resize(static_cast<size_t>(len));
+    env->GetByteArrayRegion(inputBytes, 0, len,
+                            reinterpret_cast<jbyte *>(input.data()));
+    if (env->ExceptionCheck())
+      return nullptr;
+  }
+  std::vector<wasmline::ComponentValue> args;
+  std::string decodeError;
+  if (!wasmline::TypedInvocationCodec::decodeComponentArguments(input, &args,
+                                                                &decodeError)) {
+    const auto failure = wasmline::InvocationResult::failure(
+        wasmline::WasmlineErrorCode::INVALID_PAYLOAD,
+        decodeError.empty() ? "Invalid Component arguments." : decodeError);
+    const auto encoded = wasmline::TypedInvocationCodec::encodeResult(
+        failure, wasmline::TypedInvocationKind::COMPONENT);
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(encoded.size()));
+    if (!out || env->ExceptionCheck())
+      return nullptr;
+    if (!encoded.empty()) {
+      env->SetByteArrayRegion(out, 0, static_cast<jsize>(encoded.size()),
+                              reinterpret_cast<const jbyte *>(encoded.data()));
+    }
+    return out;
+  }
+  const auto result = wasmline::Api::invokeComponentByHandle(
+      static_cast<uint64_t>(handle),
+      std::string_view(exportUtf8.data(), exportUtf8.size()), args);
+  const auto encoded = wasmline::TypedInvocationCodec::encodeResult(
+      result, wasmline::TypedInvocationKind::COMPONENT);
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(encoded.size()));
+  if (!out || env->ExceptionCheck())
+    return nullptr;
+  if (!encoded.empty()) {
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(encoded.size()),
+                            reinterpret_cast<const jbyte *>(encoded.data()));
+  }
+  return out;
 }
 
 JNIEXPORT jbyteArray JNICALL

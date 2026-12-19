@@ -40,6 +40,15 @@ namespace wasmline {
         /** Invokes an export on the artifact's implicit Component session. */
         InvocationResult invoke(const std::string& artifactKey, std::string_view exportName, const std::vector<ComponentValue>& arguments);
 
+        /** Acquires a generation-tagged handle for the artifact's implicit Component session. */
+        uint64_t acquireHandle(const std::string& artifactKey);
+
+        /** Releases a previously acquired Component session handle. */
+        void releaseHandle(uint64_t handle);
+
+        /** Invokes an export on an implicit Component session via its native handle. */
+        InvocationResult invokeByHandle(uint64_t handle, std::string_view exportName, const std::vector<ComponentValue>& arguments) const;
+
         /** Installs a Wasmline Service host handler on an implicit session. */
         bool setOutboundHandler(const std::string& artifactKey, std::string codec, std::unique_ptr<OutboundHandler> handler);
 
@@ -98,6 +107,14 @@ namespace wasmline {
             std::thread::id owner;
         };
 
+        struct HandleSlot {
+            uint32_t generation = 1;
+            bool active = false;
+            std::shared_ptr<ComponentSession> session;
+        };
+
+        void invalidateHandlesForSessions(const std::vector<std::shared_ptr<ComponentSession>>& sessions);
+        void invalidateAllHandles();
         void discardPendingImplicit(const std::string& artifactKey, const std::shared_ptr<ComponentSession>& session);
         void discardPendingExplicit(const std::string& instanceKey, const std::shared_ptr<ComponentSession>& session);
         std::shared_ptr<ComponentSession> findImplicit(const std::string& artifactKey) const;
@@ -108,6 +125,9 @@ namespace wasmline {
         std::shared_mutex& lifecycleMutex_;
         std::mutex creationMutex_;
         mutable std::shared_mutex mutex_;
+        mutable std::shared_mutex handleMutex_;
+        std::vector<HandleSlot> handleSlots_;
+        std::vector<uint32_t> freeHandleSlots_;
         std::unordered_map<std::string, std::shared_ptr<ComponentSession>> implicitSessions_;
         std::unordered_map<std::string, ExplicitEntry> explicitSessions_;
         /** Sessions whose guest start callbacks are still running; never callable. */

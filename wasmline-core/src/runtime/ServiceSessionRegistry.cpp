@@ -124,10 +124,12 @@ namespace wasmline {
                 sessions_.erase(found);
             }
         }
+        invalidateHandlesForSessions(detached);
         return detached;
     }
 
     std::vector<std::shared_ptr<Session>> ServiceSessionRegistry::detachAll() {
+        invalidateAllHandles();
         std::lock_guard<std::mutex> creationLock(creationMutex_);
         std::vector<std::shared_ptr<Session>> detached;
         {
@@ -142,5 +144,96 @@ namespace wasmline {
             creationSignal_.notify_all();
         }
         return detached;
+    }
+
+    uint64_t ServiceSessionRegistry::acquireHandle(const std::string& artifactKey) {
+        auto session = getOrCreate(artifactKey);
+        if (!session) return 0;
+        std::unique_lock<std::shared_mutex> lock(handleMutex_);
+        uint32_t index = 0;
+        if (!freeHandleSlots_.empty()) {
+            index = freeHandleSlots_.back();
+            freeHandleSlots_.pop_back();
+        } else {
+            index = static_cast<uint32_t>(handleSlots_.size());
+            handleSlots_.emplace_back();
+        }
+        auto& slot = handleSlots_[index];
+        if (slot.generation == 0) slot.generation = 1;
+        slot.active = true;
+        slot.session = std::move(session);
+        return (static_cast<uint64_t>(slot.generation) << 32) | static_cast<uint64_t>(index + 1);
+    }
+
+    void ServiceSessionRegistry::releaseHandle(uint64_t handle) {
+        if (handle == 0) return;
+        const uint32_t generation = static_cast<uint32_t>(handle >> 32);
+        const uint32_t slotId = static_cast<uint32_t>(handle & 0xFFFFFFFFu);
+        if (slotId == 0) return;
+        const uint32_t index = slotId - 1;
+        std::shared_ptr<Session> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(handleMutex_);
+            if (index >= handleSlots_.size()) return;
+            auto& slot = handleSlots_[index];
+            if (!slot.active || slot.generation != generation) return;
+            slot.active = false;
+            slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+            retired = std::move(slot.session);
+            freeHandleSlots_.push_back(index);
+        }
+        retired.reset();
+    }
+
+    std::shared_ptr<Session> ServiceSessionRegistry::findByHandle(uint64_t handle) const {
+        if (handle == 0) return nullptr;
+        const uint32_t generation = static_cast<uint32_t>(handle >> 32);
+        const uint32_t slotId = static_cast<uint32_t>(handle & 0xFFFFFFFFu);
+        if (slotId == 0) return nullptr;
+        const uint32_t index = slotId - 1;
+        std::shared_lock<std::shared_mutex> lock(handleMutex_);
+        if (index >= handleSlots_.size()) return nullptr;
+        const auto& slot = handleSlots_[index];
+        if (!slot.active || slot.generation != generation) return nullptr;
+        return slot.session;
+    }
+
+    void ServiceSessionRegistry::invalidateHandlesForSessions(const std::vector<std::shared_ptr<Session>>& sessions) {
+        if (sessions.empty()) return;
+        std::vector<std::shared_ptr<Session>> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(handleMutex_);
+            for (uint32_t index = 0; index < handleSlots_.size(); ++index) {
+                auto& slot = handleSlots_[index];
+                if (!slot.active) continue;
+                for (const auto& target : sessions) {
+                    if (slot.session == target) {
+                        slot.active = false;
+                        slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+                        retired.push_back(std::move(slot.session));
+                        freeHandleSlots_.push_back(index);
+                        break;
+                    }
+                }
+            }
+        }
+        retired.clear();
+    }
+
+    void ServiceSessionRegistry::invalidateAllHandles() {
+        std::vector<std::shared_ptr<Session>> retired;
+        {
+            std::unique_lock<std::shared_mutex> lock(handleMutex_);
+            for (uint32_t index = 0; index < handleSlots_.size(); ++index) {
+                auto& slot = handleSlots_[index];
+                if (slot.active) {
+                    slot.active = false;
+                    slot.generation = slot.generation == UINT32_MAX ? 1 : slot.generation + 1;
+                    retired.push_back(std::move(slot.session));
+                    freeHandleSlots_.push_back(index);
+                }
+            }
+        }
+        retired.clear();
     }
 } // namespace wasmline

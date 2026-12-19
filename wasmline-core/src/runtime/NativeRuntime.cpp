@@ -194,6 +194,23 @@ namespace wasmline {
         return session->invokeInbound(action, actionLen, data, dataLen);
     }
 
+    uint64_t NativeRuntime::acquireServiceSessionHandle(const std::string& key) {
+        return serviceSessions_.acquireHandle(key);
+    }
+
+    void NativeRuntime::releaseServiceSessionHandle(uint64_t handle) {
+        serviceSessions_.releaseHandle(handle);
+    }
+
+    std::string NativeRuntime::invokeInboundByHandle(uint64_t handle, const char* action, size_t actionLen, const char* data,
+                                                     size_t dataLen) {
+        const auto session = serviceSessions_.findByHandle(handle);
+        if (!session) {
+            return WasmlineResponseCodec::failure(WasmlineErrorCode::SESSION_CLOSED, "Wasmline session handle is closed.");
+        }
+        return session->invokeInbound(action, actionLen, data, dataLen);
+    }
+
     InvocationResult NativeRuntime::invokeRaw(const std::string& key, std::string_view exportName, const std::vector<RawValue>& arguments) {
         return rawSessions_.invoke(key, exportName, arguments);
     }
@@ -258,6 +275,19 @@ namespace wasmline {
     InvocationResult NativeRuntime::invokeComponent(const std::string& key, std::string_view exportName,
                                                     const std::vector<ComponentValue>& arguments) {
         return componentSessions_.invoke(key, exportName, arguments);
+    }
+
+    uint64_t NativeRuntime::acquireComponentSessionHandle(const std::string& key) {
+        return componentSessions_.acquireHandle(key);
+    }
+
+    void NativeRuntime::releaseComponentSessionHandle(uint64_t handle) {
+        componentSessions_.releaseHandle(handle);
+    }
+
+    InvocationResult NativeRuntime::invokeComponentByHandle(uint64_t handle, std::string_view exportName,
+                                                            const std::vector<ComponentValue>& arguments) {
+        return componentSessions_.invokeByHandle(handle, exportName, arguments);
     }
 
     bool NativeRuntime::instantiateComponent(const std::string& artifactKey, const std::string& instanceKey,
