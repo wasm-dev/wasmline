@@ -84,7 +84,7 @@ class Console:
     def _status(self, value: str, width: int = STATUS_WIDTH) -> str:
         code = COLORS.get(value) if self.color else None
         body = f"\033[{code}m{value}\033[0m" if code else value
-        return body + " " * max(0, width - len(value))
+        return body + " " * max(0, width - display_width(value))
 
     def _write(self, text: str = "") -> None:
         print(text, file=self.stream)
@@ -98,39 +98,72 @@ class Console:
         with self._lock:
             self._write(text)
 
-    def table(self, headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
-        """Render one table, switching to labelled blocks when space is short."""
+    def table(self, headers: Sequence[str] | None, rows: Sequence[Sequence[str]]) -> None:
+        """Render one bordered table, switching to labelled blocks when space is short."""
 
         cells = [[str(value) for value in row] for row in rows]
+        header_cells = [str(value) for value in headers] if headers is not None else None
+        column_count = len(header_cells) if header_cells is not None else (len(cells[0]) if cells else 0)
+        if column_count == 0:
+            return
         widths = [
-            max([display_width(headers[index])] + [display_width(row[index]) for row in cells])
-            for index in range(len(headers))
+            max(
+                [display_width(header_cells[index]) if header_cells is not None else 0]
+                + [display_width(row[index]) for row in cells]
+            )
+            for index in range(column_count)
         ]
         with self._lock:
-            if self.interactive and sum(widths) + 2 * (len(headers) - 1) > self.width:
-                if self.width < self._minimum_table(headers, widths) or not self._shrink(widths):
+            if self.interactive and self._table_width(widths) > self.width:
+                if self.width < self._minimum_table(header_cells, widths) or not self._shrink(widths):
                     self._vertical(cells)
                     return
-            header_line = GAP.join(
-                header + " " * max(0, widths[index] - display_width(header))
-                for index, header in enumerate(headers)
-            )
-            self._write(header_line.rstrip())
+            self._write(self._border(widths, ("┌", "┬", "┐")))
+            if header_cells is not None:
+                self._write(self._table_line(header_cells, widths))
+                if cells:
+                    self._write(self._border(widths, ("├", "┼", "┤")))
             for row in cells:
                 self._table_row(row, widths)
+            self._write(self._border(widths, ("└", "┴", "┘")))
 
-    def _minimum_table(self, headers: Sequence[str], widths: list[int]) -> int:
+    @staticmethod
+    def _table_width(widths: Sequence[int]) -> int:
+        return sum(widths) + 3 * len(widths) + 1
+
+    @staticmethod
+    def _border(widths: Sequence[int], pieces: tuple[str, str, str]) -> str:
+        left, joint, right = pieces
+        return left + joint.join("─" * (width + 2) for width in widths) + right
+
+    def _table_line(self, cells: Sequence[str], widths: Sequence[int]) -> str:
+        parts: list[str] = []
+        for index, text in enumerate(cells):
+            if index == 0 and text in STATUS_WORDS:
+                padded = self._status(text, widths[index])
+            else:
+                padded = text + " " * max(0, widths[index] - display_width(text))
+            parts.append(f" {padded} ")
+        return "│" + "│".join(parts) + "│"
+
+    def _minimum_table(self, headers: Sequence[str] | None, widths: list[int]) -> int:
         """Width below which a table can no longer hold readable columns."""
 
         floors = [
-            min(widths[index], max(COMFORTABLE, display_width(headers[index])))
+            min(
+                widths[index],
+                max(
+                    COMFORTABLE,
+                    display_width(headers[index]) if headers is not None else 0,
+                ),
+            )
             for index in range(len(widths))
         ]
-        return sum(floors) + 2 * (len(widths) - 1)
+        return self._table_width(floors)
 
     def _shrink(self, widths: list[int]) -> bool:
-        limit = self.width
-        while sum(widths) + 2 * (len(widths) - 1) > limit:
+        limit = self.width - (3 * len(widths) + 1)
+        while sum(widths) > limit:
             widest = max(range(len(widths)), key=widths.__getitem__)
             if widths[widest] <= MIN_COLUMN:
                 return False
@@ -140,14 +173,11 @@ class Console:
     def _table_row(self, row: list[str], widths: list[int]) -> None:
         wrapped = [_split(cell, widths[index]) for index, cell in enumerate(row)]
         for line in range(max(len(cell) for cell in wrapped)):
-            parts: list[str] = []
-            for index, cell in enumerate(wrapped):
-                text = cell[line] if line < len(cell) else ""
-                if index == 0 and text in STATUS_WORDS:
-                    parts.append(self._status(text, widths[0]))
-                else:
-                    parts.append(text + " " * max(0, widths[index] - display_width(text)))
-            self._write(GAP.join(parts).rstrip())
+            cells = [
+                cell[line] if line < len(cell) else ""
+                for cell in wrapped
+            ]
+            self._write(self._table_line(cells, widths))
 
     def _vertical(self, rows: Sequence[list[str]]) -> None:
         limit = max(self.width - 4, MIN_COLUMN)

@@ -332,15 +332,23 @@ def download(
     pairs = _selected_pairs(target_id, engine)
     PLATFORMS_ROOT.mkdir(parents=True, exist_ok=True)
     console = Console()
-    console.info("Version", tag)
-    console.info("Target", target_id)
-    console.info("Engine", engine)
-    console.info("Archives", str(len(pairs)))
+    console.table(
+        None,
+        [
+            ("INFO", "Version", tag),
+            ("INFO", "Target", target_id),
+            ("INFO", "Engine", engine),
+            ("INFO", "Archives", str(len(pairs))),
+        ],
+    )
 
     pending_pairs = [pair for pair in pairs if force or not _is_installed(*pair, tag)]
     existing = len(pairs) - len(pending_pairs)
     if not pending_pairs:
-        console.ok("Install", f"{len(pairs)}/{len(pairs)} already present under build/platforms/{tag}.")
+        console.table(
+            None,
+            [("OK", "Install", f"{len(pairs)}/{len(pairs)} already present under build/platforms/{tag}.")],
+        )
         return 0
 
     release = _request_json(f"{API_ROOT}/releases/tags/{tag}", proxy)
@@ -405,13 +413,14 @@ def download(
         progress.close()
 
     if failures:
-        for failure in failures:
-            console.error("Download", failure)
+        console.table(None, [("ERR", "Download", failure) for failure in failures])
         for _, archive, _ in downloaded:
             shutil.rmtree(archive.parent, ignore_errors=True)
         return 1
-
-    console.ok("Download", f"{len(downloaded)}/{len(download_jobs)} files.")
+    console.table(
+        None,
+        [("OK", "Download", f"{len(downloaded)}/{len(download_jobs)} files.")],
+    )
     installed = existing
     install_failures: list[str] = []
     try:
@@ -426,8 +435,10 @@ def download(
             shutil.rmtree(archive.parent, ignore_errors=True)
 
     if install_failures:
-        for failure in install_failures:
-            console.error("Install", failure)
+        console.table(None, [("ERR", "Install", failure) for failure in install_failures])
         return 1
-    console.ok("Install", f"{installed}/{len(pairs)} under build/platforms/{tag}.")
+    console.table(
+        None,
+        [("OK", "Install", f"{installed}/{len(pairs)} under build/platforms/{tag}.")],
+    )
     return 0

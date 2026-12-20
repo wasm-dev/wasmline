@@ -138,8 +138,9 @@ SKIP    Nothing matched the requested scope
 ```
 
 Colors and progress lines are enabled only for a terminal and can be disabled
-with `NO_COLOR` or `TERM=dumb`. Redirected output is plain text, and a narrow
-terminal stacks table details instead of cutting them.
+with `NO_COLOR` or `TERM=dumb`. Tables use box-drawing borders and aligned
+columns; redirected output stays plain text, and a narrow terminal stacks table
+details instead of cutting them.
 
 Every command accepts `-h`/`--help`, and `help` navigates the same tree:
 

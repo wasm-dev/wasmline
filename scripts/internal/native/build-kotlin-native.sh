@@ -267,15 +267,23 @@ mingwX64)
     if [[ -z "${AR}" ]]; then
       if command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
         AR="$(command -v x86_64-w64-mingw32-ar)"
-      else
+      elif command -v llvm-ar >/dev/null 2>&1; then
+        AR="$(command -v llvm-ar)"
+      elif [[ -x "${TOOLCHAIN_ROOT}/x86_64-w64-mingw32/bin/ar.exe" ]]; then
         AR="${TOOLCHAIN_ROOT}/x86_64-w64-mingw32/bin/ar.exe"
+      else
+        AR="llvm-ar"
       fi
     fi
     if [[ -z "${RANLIB}" ]]; then
       if command -v x86_64-w64-mingw32-ranlib >/dev/null 2>&1; then
         RANLIB="$(command -v x86_64-w64-mingw32-ranlib)"
-      else
+      elif command -v llvm-ranlib >/dev/null 2>&1; then
+        RANLIB="$(command -v llvm-ranlib)"
+      elif [[ -x "${TOOLCHAIN_ROOT}/x86_64-w64-mingw32/bin/ranlib.exe" ]]; then
         RANLIB="${TOOLCHAIN_ROOT}/x86_64-w64-mingw32/bin/ranlib.exe"
+      else
+        RANLIB=""
       fi
     fi
   fi
